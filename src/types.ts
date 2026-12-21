@@ -359,6 +359,14 @@ export interface AppearanceConfig {
   glassBlurPx: number;
   reduceMotion: boolean;
   performanceMode: boolean;
+  /** 真透明玻璃模式（用户玻璃配方），默认开 */
+  glassMode: boolean;
+  /** 高光强度 0-100，默认 28 */
+  glassHi: number;
+  /** 玻璃浓度 0-60（%），默认 4 */
+  glassOpacity: number;
+  /** 圆角缩放 0.5-1.5，默认 1 */
+  cornerScale: number;
 }
 
 export interface AiReplyNotificationPayload {

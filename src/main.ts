@@ -2439,9 +2439,13 @@ const ACCENT_PRESETS: Array<{ label: string; color: string }> = [
 const DEFAULT_APPEARANCE: AppearanceConfig = {
   accent: "#2563eb",
   density: "comfortable",
-  glassBlurPx: 28,
+  glassBlurPx: 2.2,
   reduceMotion: false,
   performanceMode: false,
+  glassMode: true,
+  glassHi: 28,
+  glassOpacity: 4,
+  cornerScale: 1,
 };
 
 function loadAppearanceConfig(): AppearanceConfig {
@@ -2454,15 +2458,24 @@ function loadAppearanceConfig(): AppearanceConfig {
         ? parsed.accent.trim()
         : DEFAULT_APPEARANCE.accent;
     const density: AppearanceDensity = parsed.density === "compact" ? "compact" : "comfortable";
-    const glassBlurPx = Number.isFinite(Number(parsed.glassBlurPx))
-      ? Math.max(0, Math.min(60, Math.round(Number(parsed.glassBlurPx))))
-      : DEFAULT_APPEARANCE.glassBlurPx;
+    // 旧存档没有 glassMode 字段：玻璃参数走新默认（真透明配方），不沿用旧毛玻璃模糊值
+    const hasGlass = typeof parsed.glassMode === "boolean";
+    const clampNum = (v: unknown, min: number, max: number, fallback: number) =>
+      Number.isFinite(Number(v)) && v !== undefined && v !== null
+        ? Math.max(min, Math.min(max, Number(v)))
+        : fallback;
     return {
       accent,
       density,
-      glassBlurPx,
+      glassBlurPx: hasGlass
+        ? clampNum(parsed.glassBlurPx, 0, 24, DEFAULT_APPEARANCE.glassBlurPx)
+        : DEFAULT_APPEARANCE.glassBlurPx,
       reduceMotion: Boolean(parsed.reduceMotion),
       performanceMode: Boolean(parsed.performanceMode),
+      glassMode: hasGlass ? Boolean(parsed.glassMode) : DEFAULT_APPEARANCE.glassMode,
+      glassHi: clampNum(parsed.glassHi, 0, 100, DEFAULT_APPEARANCE.glassHi),
+      glassOpacity: clampNum(parsed.glassOpacity, 0, 60, DEFAULT_APPEARANCE.glassOpacity),
+      cornerScale: clampNum(parsed.cornerScale, 0.5, 1.5, DEFAULT_APPEARANCE.cornerScale),
     };
   } catch {
     return { ...DEFAULT_APPEARANCE };
@@ -2496,6 +2509,14 @@ function applyAppearance(): void {
   rootEl.style.setProperty("--primary-soft", hexToRgba(appearanceConfig.accent, 0.14));
   rootEl.style.setProperty("--accent", appearanceConfig.accent);
   rootEl.style.setProperty("--glass-blur", `${appearanceConfig.glassBlurPx}px`);
+  rootEl.dataset.glassMode = appearanceConfig.glassMode ? "true" : "false";
+  rootEl.style.setProperty("--glass-hi", (appearanceConfig.glassHi / 100).toFixed(2));
+  rootEl.style.setProperty(
+    "--glass-hi-strong",
+    (Math.min(100, appearanceConfig.glassHi * 2) / 100).toFixed(2)
+  );
+  rootEl.style.setProperty("--glass-opacity", `${appearanceConfig.glassOpacity}%`);
+  rootEl.style.setProperty("--corner-scale", String(appearanceConfig.cornerScale));
   rootEl.dataset.density = appearanceConfig.density;
   rootEl.dataset.reduceMotion = appearanceConfig.reduceMotion ? "true" : "false";
   rootEl.dataset.perfMode = appearanceConfig.performanceMode ? "true" : "false";
@@ -2507,7 +2528,16 @@ function updateAppearanceConfig(patch: Partial<AppearanceConfig>, rerender = tru
     ...patch,
     glassBlurPx: Math.max(
       0,
-      Math.min(60, Math.round(Number(patch.glassBlurPx ?? appearanceConfig.glassBlurPx)))
+      Math.min(24, Number(patch.glassBlurPx ?? appearanceConfig.glassBlurPx))
+    ),
+    glassHi: Math.max(0, Math.min(100, Number(patch.glassHi ?? appearanceConfig.glassHi))),
+    glassOpacity: Math.max(
+      0,
+      Math.min(60, Number(patch.glassOpacity ?? appearanceConfig.glassOpacity))
+    ),
+    cornerScale: Math.max(
+      0.5,
+      Math.min(1.5, Number(patch.cornerScale ?? appearanceConfig.cornerScale))
     ),
   };
   try {
@@ -11240,11 +11270,39 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             })()}
           </div>
         </div>
+        <label class="setting-row" style="padding:4px 0 0;" for="appearance-glass-mode">
+          <div>
+            <div class="appearance-title">${tHtml("玻璃模式")}</div>
+            <div class="appearance-sub">${tHtml("真透明玻璃材质：低浓度 + 四边高光，参数可调")}</div>
+          </div>
+          <input id="appearance-glass-mode" class="setting-checkbox" type="checkbox" ${appearanceConfig.glassMode ? "checked" : ""} />
+        </label>
         <div class="notify-sound-row">
-          <span class="notify-sound-label">${tHtml("毛玻璃模糊强度")}</span>
+          <span class="notify-sound-label">${tHtml("高光强度")}</span>
           <div class="notify-sound-controls">
-            <input id="appearance-blur-slider" class="notify-volume-slider" type="range" min="0" max="60" step="2" value="${appearanceConfig.glassBlurPx}" />
+            <input id="appearance-glass-hi-slider" class="notify-volume-slider" type="range" min="0" max="100" step="1" value="${appearanceConfig.glassHi}" ${appearanceConfig.glassMode ? "" : "disabled"} />
+            <span id="appearance-glass-hi-val" class="notify-volume-pct">${appearanceConfig.glassHi}%</span>
+          </div>
+        </div>
+        <div class="notify-sound-row">
+          <span class="notify-sound-label">${tHtml("模糊程度")}</span>
+          <div class="notify-sound-controls">
+            <input id="appearance-blur-slider" class="notify-volume-slider" type="range" min="0" max="24" step="0.2" value="${appearanceConfig.glassBlurPx}" ${appearanceConfig.glassMode ? "" : "disabled"} />
             <span id="appearance-blur-val" class="notify-volume-pct">${appearanceConfig.glassBlurPx}px</span>
+          </div>
+        </div>
+        <div class="notify-sound-row">
+          <span class="notify-sound-label">${tHtml("玻璃浓度")}</span>
+          <div class="notify-sound-controls">
+            <input id="appearance-glass-opacity-slider" class="notify-volume-slider" type="range" min="0" max="60" step="1" value="${appearanceConfig.glassOpacity}" ${appearanceConfig.glassMode ? "" : "disabled"} />
+            <span id="appearance-glass-opacity-val" class="notify-volume-pct">${appearanceConfig.glassOpacity}%</span>
+          </div>
+        </div>
+        <div class="notify-sound-row">
+          <span class="notify-sound-label">${tHtml("圆角缩放")}</span>
+          <div class="notify-sound-controls">
+            <input id="appearance-corner-scale-slider" class="notify-volume-slider" type="range" min="0.5" max="1.5" step="0.05" value="${appearanceConfig.cornerScale}" ${appearanceConfig.glassMode ? "" : "disabled"} />
+            <span id="appearance-corner-scale-val" class="notify-volume-pct">${Math.round(appearanceConfig.cornerScale * 100)}%</span>
           </div>
         </div>
       </div>
@@ -30172,11 +30230,32 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       }
     });
   });
+  document.querySelector<HTMLInputElement>("#appearance-glass-mode")?.addEventListener("change", (ev) => {
+    updateAppearanceConfig({ glassMode: Boolean((ev.currentTarget as HTMLInputElement).checked) });
+  });
+  document.querySelector<HTMLInputElement>("#appearance-glass-hi-slider")?.addEventListener("input", (ev) => {
+    const val = Number((ev.currentTarget as HTMLInputElement).value);
+    const valEl = document.querySelector("#appearance-glass-hi-val");
+    if (valEl) valEl.textContent = `${val}%`;
+    updateAppearanceConfig({ glassHi: val }, false);
+  });
   document.querySelector<HTMLInputElement>("#appearance-blur-slider")?.addEventListener("input", (ev) => {
     const val = Number((ev.currentTarget as HTMLInputElement).value);
     const valEl = document.querySelector("#appearance-blur-val");
     if (valEl) valEl.textContent = `${val}px`;
     updateAppearanceConfig({ glassBlurPx: val }, false);
+  });
+  document.querySelector<HTMLInputElement>("#appearance-glass-opacity-slider")?.addEventListener("input", (ev) => {
+    const val = Number((ev.currentTarget as HTMLInputElement).value);
+    const valEl = document.querySelector("#appearance-glass-opacity-val");
+    if (valEl) valEl.textContent = `${val}%`;
+    updateAppearanceConfig({ glassOpacity: val }, false);
+  });
+  document.querySelector<HTMLInputElement>("#appearance-corner-scale-slider")?.addEventListener("input", (ev) => {
+    const val = Number((ev.currentTarget as HTMLInputElement).value);
+    const valEl = document.querySelector("#appearance-corner-scale-val");
+    if (valEl) valEl.textContent = `${Math.round(val * 100)}%`;
+    updateAppearanceConfig({ cornerScale: val }, false);
   });
   document.querySelector<HTMLInputElement>("#appearance-reduce-motion")?.addEventListener("change", (ev) => {
     updateAppearanceConfig({ reduceMotion: Boolean((ev.currentTarget as HTMLInputElement).checked) }, false);

@@ -17238,3 +17238,108 @@ body.wx-split-dragging {
 .wx-mobile .broadcast-send-actions #modal-broadcast-send-btn {
   width: 100%;
 }
+
+/* ===== 真透明玻璃模式（用户玻璃配方，设置-外观可调） ===== */
+:root[data-glass-mode="true"] {
+  --glass-hi: 0.28;
+  --glass-hi-strong: 0.56;
+  --glass-opacity: 4%;
+  --corner-scale: 1;
+  --glass-sat: 85%;
+  --surface: color-mix(in srgb, #376bd8 2%, #eef0f5);
+  --text: #18212e;
+  --line: #e1e6ee;
+  --muted: #6c7a8d;
+  --bg: color-mix(in srgb, #376bd8 3%, #eef0f4);
+  --text-main: #18212e;
+  --text-sub: #6c7a8d;
+  --border: #e1e6ee;
+  --glass-surface: color-mix(in srgb, var(--surface) var(--glass-opacity), transparent);
+  --glass-surface-strong: color-mix(in srgb, var(--surface) calc(var(--glass-opacity) + 26%), transparent);
+  --glass-border: color-mix(in srgb, var(--text) 9%, transparent);
+  --glass-inner-border: color-mix(in srgb, var(--text) 9%, transparent);
+  --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, var(--glass-hi));
+  --glass-shadow: var(--glass-highlight), 0 10px 26px rgba(8, 14, 24, 0.12);
+  --glass-modal-shadow: var(--glass-highlight), 0 10px 26px rgba(8, 14, 24, 0.12);
+}
+:root[data-glass-mode="true"][data-theme="dark"] {
+  --surface: color-mix(in srgb, #9dbbff 3%, #302e3a);
+  --text: #e9eef6;
+  --line: #2b3542;
+  --muted: #93a1b4;
+  --bg: color-mix(in srgb, #9dbbff 3%, #24232c);
+  --text-main: #e9eef6;
+  --text-sub: #93a1b4;
+  --border: #2b3542;
+}
+/* 背景三团径向光晕 */
+:root[data-glass-mode="true"] body,
+:root[data-glass-mode="true"] .desktop-shell.wx-desktop,
+:root[data-glass-mode="true"] .mobile-shell {
+  background:
+    radial-gradient(900px 520px at 8% -6%, rgba(55, 107, 216, 0.22), transparent 62%),
+    radial-gradient(760px 460px at 104% 6%, rgba(138, 92, 199, 0.16), transparent 60%),
+    radial-gradient(700px 520px at 44% 112%, rgba(24, 160, 166, 0.14), transparent 62%),
+    var(--bg);
+  background-attachment: fixed;
+}
+:root[data-glass-mode="true"] .lg-blobs { display: none; }
+/* 主要表面套玻璃材质 */
+:root[data-glass-mode="true"] .wx-desktop .wx-rail,
+:root[data-glass-mode="true"] .wx-desktop .wx-middle-col,
+:root[data-glass-mode="true"] .wx-desktop .wx-split-social-list-col,
+:root[data-glass-mode="true"] .wx-desktop .wx-stage,
+:root[data-glass-mode="true"] .wx-desktop .wx-split-social-pane,
+:root[data-glass-mode="true"] .wx-desktop .glass-topbar,
+:root[data-glass-mode="true"] .wx-desktop .glass-split-left-card,
+:root[data-glass-mode="true"] .wx-desktop > .inline-modal .modal-card,
+:root[data-glass-mode="true"] .wx-desktop .wx-plus-menu,
+:root[data-glass-mode="true"] .mobile-tabs,
+:root[data-glass-mode="true"] .column-header {
+  position: relative;
+  isolation: isolate;
+  border-radius: calc(22px * var(--corner-scale));
+  background: color-mix(in srgb, var(--surface) var(--glass-opacity), transparent);
+  border: 1px solid color-mix(in srgb, var(--text) 9%, transparent);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, var(--glass-hi)),
+    0 10px 26px rgba(8, 14, 24, 0.12);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(0.85);
+  backdrop-filter: blur(var(--glass-blur)) saturate(0.85);
+}
+/* 四边 1.5px 内高光 */
+:root[data-glass-mode="true"] .wx-desktop .wx-rail::after,
+:root[data-glass-mode="true"] .wx-desktop .wx-middle-col::after,
+:root[data-glass-mode="true"] .wx-desktop .wx-stage::after,
+:root[data-glass-mode="true"] .wx-desktop .glass-topbar::after,
+:root[data-glass-mode="true"] .wx-desktop .glass-split-left-card::after,
+:root[data-glass-mode="true"] .wx-desktop > .inline-modal .modal-card::after,
+:root[data-glass-mode="true"] .mobile-tabs::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 3;
+  background:
+    linear-gradient(180deg, rgba(255,255,255,var(--glass-hi-strong)), rgba(255,255,255,var(--glass-hi)) 1.5px, transparent 1.5px),
+    linear-gradient(90deg, rgba(255,255,255,var(--glass-hi)), transparent 1.5px),
+    linear-gradient(270deg, rgba(255,255,255,var(--glass-hi)), transparent 1.5px),
+    linear-gradient(0deg, rgba(255,255,255,var(--glass-hi)), transparent 1.5px);
+}
+/* 弹窗可读性：浓度基础上加厚，仍透 */
+:root[data-glass-mode="true"] .wx-desktop > .inline-modal .modal-card,
+:root[data-glass-mode="true"] .wx-desktop .wx-plus-menu {
+  background: color-mix(in srgb, var(--surface) calc(var(--glass-opacity) + 26%), transparent);
+}
+/* 胶囊按钮同材质 */
+:root[data-glass-mode="true"] .glass-seg-pill,
+:root[data-glass-mode="true"] .glass-cmd-pill,
+:root[data-glass-mode="true"] .glass-icon-pill,
+:root[data-glass-mode="true"] .glass-account-pill {
+  background: color-mix(in srgb, var(--surface) var(--glass-opacity), transparent);
+  border: 1px solid color-mix(in srgb, var(--text) 9%, transparent);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, var(--glass-hi));
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(0.85);
+  backdrop-filter: blur(var(--glass-blur)) saturate(0.85);
+}

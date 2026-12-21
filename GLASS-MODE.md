@@ -1,0 +1,44 @@
+# 真透明玻璃模式（用户玻璃配方）
+
+基于 ldjx7/multi-agent-account-manager 0.9.8（Apache-2.0，LICENSE 与原作者声明保留）。
+原有 Liquid Glass 浓度高（浅色 surface 55% 不透明）、模糊 28px，偏毛玻璃；
+本改动换成用户参数文件的真透明配方，并加设置开关可自调。
+
+## 设置入口
+
+设置 → 外观 → 玻璃模式（开关，默认开）+ 四个滑杆，即时生效、自动保存
+（localStorage `maam_appearance_v1`，跟随项目现有外观存储）：
+
+| 参数 | 范围 | 默认 | CSS 变量 |
+| --- | --- | --- | --- |
+| 高光强度 | 0–100% | 28% | `--glass-hi`（强高光 `--glass-hi-strong=min(100,hi*2)`） |
+| 模糊程度 | 0–24px | 2.2px | `--glass-blur` |
+| 玻璃浓度 | 0–60% | 4% | `--glass-opacity` |
+| 圆角缩放 | 50–150% | 100% | `--corner-scale`（圆角 `calc(22px*scale)`） |
+
+开关关 = 恢复原外观。旧存档（无 glassMode 字段）首次加载走新默认，不沿用旧 28px 模糊。
+
+## 材质配方（参数文件为准）
+
+- 浅色 token：surface `color-mix(#376bd8 2%,#eef0f5)`、text `#18212e`、line `#e1e6ee`、muted `#6c7a8d`、bg `color-mix(#376bd8 3%,#eef0f4)`
+- 深色 token：surface `color-mix(#9dbbff 3%,#302e3a)`、text `#e9eef6`、line `#2b3542`、muted `#93a1b4`、bg `color-mix(#9dbbff 3%,#24232c)`
+- 表面：`background: color-mix(surface var(--glass-opacity), transparent)`；
+  `border: 1px solid color-mix(text 9%, transparent)`；
+  `backdrop-filter: blur(var(--glass-blur)) saturate(.85)`；
+  `box-shadow: inset 0 1px 0 rgba(255,255,255,var(--glass-hi)), 0 10px 26px rgba(8,14,24,.12)`
+- `::after` 四边 1.5px 内高光（上 hi-strong→hi，左/右/下 hi）
+- 背景三团径向光晕（蓝/紫/青）fixed；原 lg-blobs 在玻璃模式下隐藏
+- 套用表面：桌面侧栏/中栏/舞台/社交栏/顶栏/分屏卡/弹窗/菜单、移动端标签栏/列头、胶囊按钮
+- 弹窗为可读性在浓度基础上 +26%，仍透
+
+## 改动文件
+
+- `src/types.ts`：AppearanceConfig 增加 glassMode/glassHi/glassOpacity/cornerScale
+- `src/main.ts`：默认值、存档加载/迁移、applyAppearance 写 CSS 变量与 `data-glass-mode`、设置页开关+滑杆及事件
+- `src/styles.css`：文件末尾追加 `:root[data-glass-mode="true"]` 玻璃模式样式块
+
+## 构建结果
+
+- 前端：`npm ci` + `npm run build`（tsc && vite build）通过。
+- Android APK：工具链已补装到 ~/workspace/dev/（Rust stable + aarch64-linux-android target、Go 1.25.5、NDK 28.2.13676358、SDK platform/build-tools 36）；`tauri android init` 成功，Rust 主 crate debug 编译完成（352+ 依赖，.so 已生成并链入 jniLibs）。
+  最后卡在 Gradle 打包：本机沙箱会终止 Gradle fork 的 daemon JVM（Gradle 9.6.1 与本地 8.9 空项目均复现 `Could not dispatch a message to the daemon`，daemon 日志显示收到终止信号），APK 未能组装。换正常开发机/CI 执行 `npm run tauri -- android build --debug --apk --target aarch64` 即可出包（仓库 release.yml 即此流程）。
