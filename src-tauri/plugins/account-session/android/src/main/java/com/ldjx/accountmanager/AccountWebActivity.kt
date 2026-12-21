@@ -1335,28 +1335,39 @@ class AccountWebActivity : AppCompatActivity() {
             )
         }
 
-        val topBar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(topBarBg)
-            setPadding(dp(10), dp(6), dp(12), dp(6))
-            minimumHeight = dp(52)
+        // 玻璃胶囊顶栏：FrameLayout 让昵称绝对居中，不受左右按钮宽度影响
+        val topBar = FrameLayout(this).apply {
+            setBackgroundColor(Color.TRANSPARENT)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            minimumHeight = dp(56)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             )
+        }
+        fun glassCapsule(): GradientDrawable = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(999).toFloat()
+            // 真透明玻璃：低浓度填充 + 细高光描边（原生无 backdrop blur，用半透明近似）
+            setColor(if (dark) Color.argb(46, 157, 187, 255) else Color.argb(20, 55, 107, 216))
+            setStroke(dp(1), if (dark) Color.argb(89, 255, 255, 255) else Color.argb(64, 24, 33, 46))
         }
 
         backBtn = Button(this).apply {
             textSize = 13f
             isAllCaps = false
             setTextColor(btnTextColor)
-            if (dark) {
-                background = GradientDrawable().apply {
-                    setColor(Color.parseColor("#1E293B"))
-                    cornerRadius = dp(8).toFloat()
-                }
-            }
+            background = glassCapsule()
+            stateListAnimator = null
+            elevation = dp(2).toFloat()
+            minHeight = dp(36)
+            minimumHeight = dp(36)
+            setPadding(dp(16), 0, dp(16), 0)
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                dp(36),
+                if (true) Gravity.START or Gravity.CENTER_VERTICAL else Gravity.END or Gravity.CENTER_VERTICAL,
+            )
             setOnClickListener {
                 if (popupWebView != null) {
                     destroyPopupWebView()
@@ -1371,11 +1382,12 @@ class AccountWebActivity : AppCompatActivity() {
             textSize = 15f
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            setPadding(dp(10), 0, dp(10), 0)
-            layoutParams = LinearLayout.LayoutParams(
-                0,
+            gravity = Gravity.CENTER
+            setPadding(dp(96), 0, dp(96), 0)
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
-                1f,
+                Gravity.CENTER,
             )
         }
 
@@ -1383,12 +1395,17 @@ class AccountWebActivity : AppCompatActivity() {
             textSize = 13f
             isAllCaps = false
             setTextColor(btnTextColor)
-            if (dark) {
-                background = GradientDrawable().apply {
-                    setColor(Color.parseColor("#1E293B"))
-                    cornerRadius = dp(8).toFloat()
-                }
-            }
+            background = glassCapsule()
+            stateListAnimator = null
+            elevation = dp(2).toFloat()
+            minHeight = dp(36)
+            minimumHeight = dp(36)
+            setPadding(dp(16), 0, dp(16), 0)
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                dp(36),
+                if (false) Gravity.START or Gravity.CENTER_VERTICAL else Gravity.END or Gravity.CENTER_VERTICAL,
+            )
             setOnClickListener {
                 val target = popupWebView ?: mainWebView
                 if (target != null) {
@@ -1401,8 +1418,8 @@ class AccountWebActivity : AppCompatActivity() {
             }
         }
 
-        topBar.addView(backBtn)
         topBar.addView(headerTitleView)
+        topBar.addView(backBtn)
         topBar.addView(refreshBtn)
 
         val contentFrame = FrameLayout(this).apply {
@@ -1634,7 +1651,7 @@ class AccountWebActivity : AppCompatActivity() {
         currentSpec = spec
         activeSessionGeneration.incrementAndGet()
         mainInputEnabled = false
-        backBtn.text = AccountSessionLanguage.text("← 账号", "← Accounts")
+        backBtn.text = AccountSessionLanguage.text("← 返回", "← Back")
         refreshBtn.text = AccountSessionLanguage.text("刷新", "Refresh")
         closePopupBtn.text = AccountSessionLanguage.text("关闭认证", "Close")
         downloadOpenBtn.text = AccountSessionLanguage.text("打开", "Open")

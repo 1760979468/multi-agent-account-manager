@@ -370,6 +370,65 @@ impl SessionManager {
     (normalized, out_media)
   }
 
+  /// 剥掉正文中已被 media[] 承载的 markdown 图片/媒体链接 token，
+  /// 避免同一媒体在正文与附件区重复显示。图片语法整段移除，
+  /// 普通链接语法保留 label 文本。
+  pub(super) fn strip_media_markdown_tokens(
+    text: &str,
+    media: &[GroupMediaAttachment],
+  ) -> String {
+    let urls: std::collections::HashSet<&str> = media
+      .iter()
+      .map(|m| m.url.trim())
+      .filter(|u| !u.is_empty())
+      .collect();
+    if urls.is_empty() || !text.contains("](") {
+      return text.to_string();
+    }
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0usize;
+    while i < bytes.len() {
+      let is_image = bytes[i] == b'!' && i + 1 < bytes.len() && bytes[i + 1] == b'[';
+      let is_link = bytes[i] == b'[' && (i == 0 || bytes[i - 1] != b'!');
+      if is_image || is_link {
+        let label_start = if is_image { i + 2 } else { i + 1 };
+        if let Some(close_bracket) = text[label_start..].find("](") {
+          let label = &text[label_start..label_start + close_bracket];
+          let url_start = label_start + close_bracket + 2;
+          if !label.contains('\n') {
+            if let Some(close_paren) = text[url_start..].find(')') {
+              let raw_target = text[url_start..url_start + close_paren].trim();
+              let url = raw_target
+                .split_whitespace()
+                .next()
+                .unwrap_or("")
+                .trim_matches(['<', '>']);
+              if urls.contains(url) {
+                if is_link && !label.trim().is_empty() {
+                  out.push_str(label.trim());
+                }
+                i = url_start + close_paren + 1;
+                continue;
+              }
+            }
+          }
+        }
+      }
+      // 按 char 推进，避免切碎多字节字符
+      let ch_len = text[i..].chars().next().map(|c| c.len_utf8()).unwrap_or(1);
+      out.push_str(&text[i..i + ch_len]);
+      i += ch_len;
+    }
+    out
+      .lines()
+      .map(|l| l.trim_end())
+      .collect::<Vec<_>>()
+      .join("\n")
+      .trim()
+      .to_string()
+  }
+
   pub(super) async fn process_reply_text_and_media(
     &self,
     raw_text: String,
@@ -393,6 +452,10 @@ impl SessionManager {
         remote_media.push(item);
       }
     }
+    // #13 根因修复：正文 markdown 图片已被抽进 media[]，正文里再留一份
+    // ![..](url) 会让同一张图显示两次（一份带保存链接、一份不带）。
+    // 落库前剥掉与 media[] 同 URL 的 markdown 图片/媒体链接 token。
+    let clean_text = Self::strip_media_markdown_tokens(&clean_text, &remote_media);
     if !remote_media.is_empty() {
       let cached_remote = Self::cache_group_media_attachments(
         &app_data_dir,
@@ -702,7 +765,25 @@ impl SessionManager {
     let cache_dir = app_data_dir.join("media_cache");
     let _ = std::fs::create_dir_all(&cache_dir);
     let mut out = Vec::with_capacity(atts.len());
+    // #13 发送层防重复：同一附件被双触发提交时只落一份
+    let mut seen_atts: Vec<(String, usize, usize, String)> = Vec::new();
     for att in atts {
+      let att_fp = (
+        att.name.clone(),
+        att.size,
+        att.data_base64.len(),
+        att.local_path.clone().unwrap_or_default(),
+      );
+      if seen_atts.contains(&att_fp)
+        && atts
+          .iter()
+          .filter(|a| a.name == att.name && a.data_base64 == att.data_base64)
+          .count()
+          > 1
+      {
+        continue;
+      }
+      seen_atts.push(att_fp);
       let raw_mime = att.mime_type.trim();
       let mime_opt = if raw_mime.is_empty() {
         None

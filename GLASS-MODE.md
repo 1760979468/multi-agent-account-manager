@@ -51,3 +51,12 @@
 - 折射强度：新增设置滑杆 0–200，默认 158，存 `glassRefraction`；运行时生成位移图（中心中性、边缘偏转）+ SVG `feDisplacementMap` 透镜滤镜 `#maam-glass-lens`，挂在移动端底栏、标签栏、胶囊分段按钮的 backdrop-filter 上（`@supports` 守卫，不支持时退回普通模糊）。折射为 0 时关闭。
 - 独立包名与原版共存：`identifier` 改为 `com.suhan.accountmanager.glass`，`productName` 改为「叠号玻璃版」；CI 的 `tauri android init` 会据此生成 applicationId。插件 FileProvider authority 用 `${applicationId}` 占位，不与原版冲突；Kotlin 包名保持原样不影响共存。数据与原版互不干扰，需重新登录账号。
 - 验证：`npx tsc --noEmit` 通过。未推送（推送会触发自动构建）、未构建 APK。
+
+## 第三批（本地已改，未推送/未构建，等用户攒齐意见）
+
+- 悬浮玻璃胶囊底栏：左右留边 14px、bottom 12px+safe-area、高 68px（横屏矮屏 60px）、圆角 `24px*--corner-scale`，悬浮于内容上；内容列表底部 padding 加大到 96px+safe-area 防遮挡。玻璃模式套 `--glass` 变量真透明配方，非玻璃模式用半透明表面+18px blur。选中项为玻璃高亮胶囊（liquid lens 滑动层，圆角 `18px*--corner-scale`）。
+- 折射按 Veyra dock 重调：SDF 圆角矩形 + circleMap 边缘剖面，只在距边缘 depth=18px 带内位移、中心不位移；按底栏/选中胶囊实际尺寸用 canvas 生成位移贴图（feImage+feDisplacementMap 两个滤镜 `#maam-glass-lens-dock` / `#maam-glass-lens-pill`），滑杆 refract 默认 158、ratio=refract/158（上限 200/158），scale=-2*push*ratio（push=14，边缘最大位移约 14*ratio px），拖动实时更新 scale、尺寸变化（render/resize）重生成贴图；不支持 `backdrop-filter: url()` 时回退普通 blur。原挂在标签栏/分段胶囊上的折射已撤下，只挂底栏与选中胶囊。
+- 检查更新改走用户仓库 `1760979468/multi-agent-account-manager`（latest.json / GitHub API / releases 页三处地址）；仓库无 Release 时 API 返回 404，走已有友好分支返回「暂无更新：当前仓库尚未发布任何 GitHub Release 版本。」，不报错。注意：更新包必须与本机同包名 `com.suhan.accountmanager.glass`、同 debug 签名，否则 Android 无法覆盖安装；CI 需在该仓库发布 Release 并附 APK（及 latest.json，如走清单更新），检查更新才能拿到新版本。
+- 联系人页去掉「我的群聊」与各服务商分组头后面的 +，只留右上角 +（其菜单含发起群聊、新增各服务商账号、API/CLI 成员、同步）；空状态文案改指右上角 +。自定义站点的删除（垃圾桶）按钮保留。
+- 底栏右下角「我」改名「设置」，该页标题同步改（均 `tHtml("设置")`，英文词条已有 Settings）。
+- 弹窗打开/点外关闭过渡放慢到 300ms：淡入淡出+轻微缩放（scale 0.97、translateY 10px），移动端底部抽屉上滑同步 300ms，图片查看器关闭同步；`main.ts` 关闭延时 setTimeout 由 190 改为 300 与 CSS 一致。

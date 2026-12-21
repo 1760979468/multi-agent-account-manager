@@ -1035,7 +1035,22 @@ impl SessionManager {
       if is_group {
         if let Some(g) = locked.store.group_chats.iter_mut().find(|g| g.id == group_id) {
           if let Some(m) = g.messages.iter_mut().find(|m| m.id == msg_id) {
-            m.media.extend(extra_media);
+            // #13 防重复 append：与已有 media 同标识的不再追加
+            for item in extra_media {
+              let dup = m.media.iter().any(|em| {
+                (item.sync_blob_sha256.is_some()
+                  && em.sync_blob_sha256 == item.sync_blob_sha256)
+                  || (item.local_path.is_some() && em.local_path == item.local_path)
+                  || (!item.url.is_empty() && em.url == item.url)
+                  || (item.name.is_some()
+                    && em.name == item.name
+                    && item.size_bytes.is_some()
+                    && em.size_bytes == item.size_bytes)
+              });
+              if !dup {
+                m.media.push(item);
+              }
+            }
             updated = true;
             sync_payload = Some((
               group_id.to_string(),
@@ -1054,7 +1069,22 @@ impl SessionManager {
       }) {
         let thread_url = c.thread_url.clone();
         if let Some(m) = c.messages.iter_mut().find(|m| m.id == msg_id) {
-          m.media.extend(extra_media);
+          // #13 防重复 append：与已有 media 同标识的不再追加
+          for item in extra_media {
+            let dup = m.media.iter().any(|em| {
+              (item.sync_blob_sha256.is_some()
+                && em.sync_blob_sha256 == item.sync_blob_sha256)
+                || (item.local_path.is_some() && em.local_path == item.local_path)
+                || (!item.url.is_empty() && em.url == item.url)
+                || (item.name.is_some()
+                  && em.name == item.name
+                  && item.size_bytes.is_some()
+                  && em.size_bytes == item.size_bytes)
+            });
+            if !dup {
+              m.media.push(item);
+            }
+          }
           updated = true;
           sync_payload = Some((
             String::new(),

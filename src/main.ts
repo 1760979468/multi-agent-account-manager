@@ -97,6 +97,7 @@ import type {
   GroupAutomationConfig,
   GroupChatMessage,
   GroupChatRecord,
+  GroupMediaAttachment,
   GroupMemberRole,
   GroupRelayTemplate,
   GroupRelayTemplateStep,
@@ -1421,11 +1422,117 @@ function utf8ToBase64(text: string): string {
   return btoa(binary);
 }
 
+const COMPOSER_TEXTAREA_MAX_HEIGHT = 168;
 function autoResizeComposerTextarea(el: HTMLTextAreaElement | null): void {
   if (!el) return;
-  el.style.height = "auto";
-  const next = Math.min(Math.max(el.scrollHeight, 36), 168);
+  // 根因修复：.group-chat-input 曾带 flex:1，在 column flex 的
+  // .composer-input-box 里 flex-basis:0% 压过 inline height，高度永远
+  // 被压回单行（CSS 已改 flex:0 0 auto）。这里再保证测量可靠：
+  // 先归零高度再读 scrollHeight（border-box，含 padding），
+  // 上限 168px，超出才内部滚动；清空后自然回到单行高度。
+  el.style.height = "0px";
+  const full = el.scrollHeight;
+  const next = Math.min(Math.max(full, 36), COMPOSER_TEXTAREA_MAX_HEIGHT);
   el.style.height = `${next}px`;
+  el.style.overflowY = full > COMPOSER_TEXTAREA_MAX_HEIGHT ? "auto" : "hidden";
+  if (full <= COMPOSER_TEXTAREA_MAX_HEIGHT) el.scrollTop = 0;
+}
+
+// 宽度变化（旋转/分屏）才重算输入框高度；纯高度变化（键盘、切回前台
+// 导航栏显隐）不重算，避免抖动。
+let composerResizeLastWidth = typeof window !== "undefined" ? window.innerWidth : 0;
+if (typeof window !== "undefined") {
+  window.addEventListener("resize", () => {
+    if (window.innerWidth === composerResizeLastWidth) return;
+    composerResizeLastWidth = window.innerWidth;
+    document
+      .querySelectorAll<HTMLTextAreaElement>("#group-chat-input, #cue-direct-input")
+      .forEach((el) => autoResizeComposerTextarea(el));
+  });
+}
+
+/**
+ * #13 媒体去重：同一张图可能以两种形态同时落进一条消息的 media[]
+ * （一条带 localPath 缓存、带「保存」链接；另一条只有原始 url、
+ * 无保存链接），或正文 markdown 图片与 media[] 各一份。
+ * 按 syncBlobSha256 / localPath / url / (name+size) 任一标识相同即
+ * 视为同一媒体，合并字段并优先保留带 localPath 的那份。
+ */
+function dedupeMediaItems<T extends GroupMediaAttachment>(items: T[]): T[] {
+  const kept: T[] = [];
+  const sameMedia = (a: GroupMediaAttachment, b: GroupMediaAttachment): boolean => {
+    if (a.syncBlobSha256 && b.syncBlobSha256 && a.syncBlobSha256 === b.syncBlobSha256) return true;
+    if (a.localPath && b.localPath && a.localPath === b.localPath) return true;
+    if (a.url && b.url && a.url === b.url) return true;
+    if (
+      a.name && b.name && a.name === b.name &&
+      a.sizeBytes != null && b.sizeBytes != null &&
+      a.sizeBytes > 0 && a.sizeBytes === b.sizeBytes &&
+      (a.mimeType ?? "") === (b.mimeType ?? "")
+    ) return true;
+    return false;
+  };
+  for (const item of items) {
+    const existing = kept.find((k) => sameMedia(k, item));
+    if (!existing) {
+      kept.push({ ...item });
+      continue;
+    }
+    // 合并：补齐缺失字段，localPath 优先（决定保存按钮与离线显示）
+    if (!existing.localPath && item.localPath) existing.localPath = item.localPath;
+    if (!existing.url && item.url) existing.url = item.url;
+    if (!existing.name && item.name) existing.name = item.name;
+    if (!existing.mimeType && item.mimeType) existing.mimeType = item.mimeType;
+    if (existing.sizeBytes == null && item.sizeBytes != null) existing.sizeBytes = item.sizeBytes;
+    if (!existing.syncBlobSha256 && item.syncBlobSha256) existing.syncBlobSha256 = item.syncBlobSha256;
+  }
+  return kept;
+}
+
+/**
+ * #13 正文去重：media[] 已承载的图片，若正文里还有同 URL 的
+ * markdown 图片 ![alt](url)（或本地路径同名），渲染前剥掉，
+ * 避免同一张图在正文和附件区各出现一次。
+ */
+function stripMediaMarkdownFromContent(
+  content: string,
+  media: GroupMediaAttachment[] | undefined | null
+): string {
+  if (!content || !media || media.length === 0) return content;
+  const urls = new Set<string>();
+  const names = new Set<string>();
+  for (const m of media) {
+    if (m.url) urls.add(m.url.trim());
+    if (m.name) names.add(m.name.trim().toLowerCase());
+    if (m.localPath) names.add(m.localPath.trim().toLowerCase());
+  }
+  if (urls.size === 0 && names.size === 0) return content;
+  return content.replace(
+    /!\[[^\]]*\]\(\s*<?([^\s)>]+)>?(?:\s+"[^"]*")?\s*\)/g,
+    (token, rawUrl: string) => {
+      const url = rawUrl.trim();
+      if (urls.has(url)) return "";
+      const base = url.split(/[\\/]/).pop()?.toLowerCase() ?? "";
+      if (base && names.has(base)) return "";
+      return token;
+    }
+  );
+}
+
+/** #8 当前群聊全部图片（含自己发的、正文 markdown 图），已去重、按消息顺序。 */
+function collectGroupGalleryImages(group: GroupChatRecord): GroupMediaAttachment[] {
+  const all: GroupMediaAttachment[] = [];
+  for (const msg of group.messages) {
+    for (const m of msg.media ?? []) {
+      if (m.kind === "image" && (m.localPath || m.url)) all.push(m);
+    }
+    const mdRe = /!\[[^\]]*\]\(\s*<?(https?:\/\/[^\s)>]+)>?(?:\s+"[^"]*")?\s*\)/g;
+    let match: RegExpExecArray | null;
+    while ((match = mdRe.exec(msg.content ?? "")) !== null) {
+      all.push({ kind: "image", url: match[1], name: null, mimeType: null, localPath: null });
+    }
+  }
+  return dedupeMediaItems(all);
 }
 
 function renderComposerAttachTray(files: DirectDraftAttachment[], removeAttr: string): string {
@@ -1489,6 +1596,7 @@ function renderMessageMediaHtml(
   ctx?: { providerId?: string | null; accountUuid?: string | null }
 ): string {
   if (!mediaItems || mediaItems.length === 0) return "";
+  mediaItems = dedupeMediaItems(mediaItems as GroupMediaAttachment[]);
   const isMobile = isMobilePlatform(snapshot?.platform);
   const saveMediaUrlAttrs = (safeUrl: string, safeName: string, safeMime: string) => {
     const pid = ctx?.providerId ? ` data-media-save-provider="${escapeHtml(ctx.providerId)}"` : "";
@@ -2423,7 +2531,7 @@ function cycleThemeMode(): void {
 
 applyTheme();
 
-const APPEARANCE_STORAGE_KEY = "maam_appearance_v1";
+const APPEARANCE_STORAGE_KEY = "maam_appearance_v2";
 const ACCENT_PRESETS: Array<{ label: string; color: string }> = [
   { label: "紫罗兰", color: "#6d28d9" },
   { label: "科技蓝", color: "#2563eb" },
@@ -2432,6 +2540,13 @@ const ACCENT_PRESETS: Array<{ label: string; color: string }> = [
   { label: "暖橙", color: "#f97316" },
   { label: "霓虹粉", color: "#ec4899" },
   { label: "极简灰", color: "#64748b" },
+];
+
+const BG_ANIME_CATEGORIES: Array<{ value: string; label: string }> = [
+  { value: "neko", label: "猫娘" },
+  { value: "waifu", label: "Waifu" },
+  { value: "kitsune", label: "狐娘" },
+  { value: "husbando", label: "男神" },
 ];
 
 const DEFAULT_APPEARANCE: AppearanceConfig = {
@@ -2445,6 +2560,8 @@ const DEFAULT_APPEARANCE: AppearanceConfig = {
   glassOpacity: 4,
   cornerScale: 1,
   glassRefraction: 158,
+  bgImageKind: "none",
+  bgAnimeCategories: BG_ANIME_CATEGORIES.map((c) => c.value),
 };
 
 function loadAppearanceConfig(): AppearanceConfig {
@@ -2476,6 +2593,18 @@ function loadAppearanceConfig(): AppearanceConfig {
       glassOpacity: clampNum(parsed.glassOpacity, 0, 60, DEFAULT_APPEARANCE.glassOpacity),
       cornerScale: clampNum(parsed.cornerScale, 0.5, 1.5, DEFAULT_APPEARANCE.cornerScale),
       glassRefraction: clampNum(parsed.glassRefraction, 0, 200, DEFAULT_APPEARANCE.glassRefraction),
+      bgImageKind:
+        parsed.bgImageKind === "custom" || parsed.bgImageKind === "anime"
+          ? parsed.bgImageKind
+          : "none",
+      bgAnimeCategories: (() => {
+        const valid = new Set(BG_ANIME_CATEGORIES.map((c) => c.value));
+        const raw = (parsed as { bgAnimeCategories?: unknown; bgAnimeCategory?: unknown }).bgAnimeCategories;
+        const list = Array.isArray(raw) ? raw.filter((v): v is string => typeof v === "string" && valid.has(v)) : [];
+        if (list.length) return [...new Set(list)];
+        const legacy = (parsed as { bgAnimeCategory?: unknown }).bgAnimeCategory;
+        return typeof legacy === "string" && valid.has(legacy) ? [legacy] : [...DEFAULT_APPEARANCE.bgAnimeCategories];
+      })(),
     };
   } catch {
     return { ...DEFAULT_APPEARANCE };
@@ -2502,43 +2631,211 @@ function hexToRgba(hex: string, alpha: number): string {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
-let glassLensMapUrl = "";
-function ensureGlassLensFilter(): void {
-  if (document.getElementById("maam-glass-lens")) return;
-  // 生成位移图：中心中性灰（不位移），越靠边缘 R/G 通道越偏，模拟透镜边缘弯折
-  if (!glassLensMapUrl) {
-    const size = 256;
-    const canvas = document.createElement("canvas");
-    canvas.width = size;
-    canvas.height = size;
-    const ctx = canvas.getContext("2d");
-    if (ctx) {
-      const img = ctx.createImageData(size, size);
-      for (let y = 0; y < size; y++) {
-        for (let x = 0; x < size; x++) {
-          const nx = (x / (size - 1)) * 2 - 1;
-          const ny = (y / (size - 1)) * 2 - 1;
-          const edge = Math.max(Math.abs(nx), Math.abs(ny));
-          const t = Math.max(0, Math.min(1, (edge - 0.55) / 0.45));
-          const f = t * t * (3 - 2 * t);
-          const len = Math.hypot(nx, ny) || 1;
-          const i = (y * size + x) * 4;
-          img.data[i] = Math.round(128 + (nx / len) * f * 127);
-          img.data[i + 1] = Math.round(128 + (ny / len) * f * 127);
-          img.data[i + 2] = 128;
-          img.data[i + 3] = 255;
-        }
+// 折射透镜（参考 Veyra dock-refract）：SDF 圆角矩形 + circleMap 边缘剖面，
+// 只在距边缘 depth 内的带状区位移、中心不位移；按元素实际尺寸生成位移贴图。
+// dock 参数 depth=18 / push=14；滑杆 refract 默认 158，ratio=refract/158（上限 200/158），
+// feDisplacementMap scale = -2*push*ratio（贴图通道偏差 ±0.5，故边缘最大位移 ≈ push*ratio px）。
+const GLASS_LENS_DEPTH = 18;
+const GLASS_LENS_PUSH = 14;
+const GLASS_LENS_BASE_REFRACT = 158;
+
+interface GlassLensSpec {
+  filterId: string;
+  dispId: string;
+  imageId: string;
+  selector: string;
+  radius: () => number;
+}
+const GLASS_LENS_SPECS: GlassLensSpec[] = [
+  {
+    filterId: "maam-glass-lens-dock",
+    dispId: "maam-glass-lens-dock-disp",
+    imageId: "maam-glass-lens-dock-map",
+    selector: ".wx-mobile .mobile-bottom-nav",
+    radius: () => 24 * appearanceConfig.cornerScale,
+  },
+  {
+    filterId: "maam-glass-lens-pill",
+    dispId: "maam-glass-lens-pill-disp",
+    imageId: "maam-glass-lens-pill-map",
+    selector: ".wx-mobile .mobile-bottom-nav .lg-lens",
+    radius: () => 18 * appearanceConfig.cornerScale,
+  },
+];
+const glassLensMapCache = new Map<string, string>();
+
+function roundedRectSdf(px: number, py: number, halfW: number, halfH: number, r: number): number {
+  const qx = Math.abs(px) - (halfW - r);
+  const qy = Math.abs(py) - (halfH - r);
+  const ax = Math.max(qx, 0);
+  const ay = Math.max(qy, 0);
+  return Math.hypot(ax, ay) + Math.min(Math.max(qx, qy), 0) - r;
+}
+
+function buildGlassLensMapUrl(w: number, h: number, radius: number): string {
+  const key = `${w}x${h}r${radius.toFixed(1)}`;
+  const cached = glassLensMapCache.get(key);
+  if (cached) return cached;
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return "";
+  const img = ctx.createImageData(w, h);
+  const halfW = w / 2;
+  const halfH = h / 2;
+  const r = Math.max(0, Math.min(radius, halfW, halfH));
+  const depth = Math.min(GLASS_LENS_DEPTH, Math.max(1, Math.min(halfW, halfH) - 1));
+  const eps = 0.75;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const px = x + 0.5 - halfW;
+      const py = y + 0.5 - halfH;
+      const i = (y * w + x) * 4;
+      const insideDist = -roundedRectSdf(px, py, halfW, halfH, r);
+      if (insideDist >= depth || insideDist <= -depth) {
+        // 中心（及远离边缘处）中性灰：不位移
+        img.data[i] = 128;
+        img.data[i + 1] = 128;
+        img.data[i + 2] = 128;
+        img.data[i + 3] = 255;
+        continue;
       }
-      ctx.putImageData(img, 0, 0);
-      glassLensMapUrl = canvas.toDataURL("image/png");
+      // circleMap 剖面：边缘处最陡、向内平滑衰减到 0
+      const t = Math.max(0, Math.min(1, 1 - Math.max(0, insideDist) / depth));
+      const f = Math.sqrt(Math.max(0, 1 - (1 - t) * (1 - t)));
+      // SDF 梯度 = 边缘外法线方向
+      const gx =
+        roundedRectSdf(px + eps, py, halfW, halfH, r) -
+        roundedRectSdf(px - eps, py, halfW, halfH, r);
+      const gy =
+        roundedRectSdf(px, py + eps, halfW, halfH, r) -
+        roundedRectSdf(px, py - eps, halfW, halfH, r);
+      const len = Math.hypot(gx, gy) || 1;
+      img.data[i] = Math.round(128 + (gx / len) * f * 127);
+      img.data[i + 1] = Math.round(128 + (gy / len) * f * 127);
+      img.data[i + 2] = 128;
+      img.data[i + 3] = 255;
     }
   }
+  ctx.putImageData(img, 0, 0);
+  const url = canvas.toDataURL("image/png");
+  glassLensMapCache.set(key, url);
+  return url;
+}
+
+function ensureGlassLensFilters(): void {
+  if (!document.body || document.getElementById("maam-glass-lens-svg")) return;
   const ns = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("id", "maam-glass-lens-svg");
   svg.setAttribute("aria-hidden", "true");
   svg.style.cssText = "position:absolute;width:0;height:0;overflow:hidden;pointer-events:none;";
-  svg.innerHTML = `<defs><filter id="maam-glass-lens" x="-20%" y="-20%" width="140%" height="140%" color-interpolation-filters="sRGB"><feImage href="${glassLensMapUrl}" preserveAspectRatio="none" x="0%" y="0%" width="100%" height="100%" result="map"/><feDisplacementMap id="maam-glass-lens-disp" in="SourceGraphic" in2="map" scale="-158" xChannelSelector="R" yChannelSelector="G"/></filter></defs>`;
+  svg.innerHTML = `<defs>${GLASS_LENS_SPECS.map(
+    (s) =>
+      `<filter id="${s.filterId}" x="-20%" y="-20%" width="140%" height="140%" color-interpolation-filters="sRGB"><feImage id="${s.imageId}" preserveAspectRatio="none" x="0%" y="0%" width="100%" height="100%" result="map"/><feDisplacementMap id="${s.dispId}" in="SourceGraphic" in2="map" scale="0" xChannelSelector="R" yChannelSelector="G"/></filter>`
+  ).join("")}</defs>`;
   document.body.appendChild(svg);
+}
+
+// 按当前元素尺寸（re）生成贴图并按滑杆值更新 scale；尺寸未变时只更新 scale，滑杆可实时拖动。
+function refreshGlassLensFilters(): void {
+  if (!document.body) return;
+  const enabled = appearanceConfig.glassMode && appearanceConfig.glassRefraction > 0;
+  if (!enabled) return;
+  ensureGlassLensFilters();
+  const ratio = Math.min(
+    appearanceConfig.glassRefraction / GLASS_LENS_BASE_REFRACT,
+    200 / GLASS_LENS_BASE_REFRACT
+  );
+  const scale = String((-2 * GLASS_LENS_PUSH * ratio).toFixed(2));
+  for (const spec of GLASS_LENS_SPECS) {
+    document.getElementById(spec.dispId)?.setAttribute("scale", scale);
+    const el = document.querySelector<HTMLElement>(spec.selector);
+    const imageEl = document.getElementById(spec.imageId);
+    if (!el || !imageEl) continue;
+    const rect = el.getBoundingClientRect();
+    // 贴图按元素尺寸生成（上限等比缩小，feImage 拉伸回元素框，边缘带宽比例不变）
+    const shrink = Math.min(1, 640 / Math.max(1, rect.width), 160 / Math.max(1, rect.height));
+    const w = Math.max(8, Math.round(rect.width * shrink));
+    const h = Math.max(8, Math.round(rect.height * shrink));
+    const url = buildGlassLensMapUrl(w, h, spec.radius() * shrink);
+    if (url && imageEl.getAttribute("href") !== url) {
+      imageEl.setAttribute("href", url);
+    }
+  }
+}
+
+let glassLensResizeTimer = 0;
+if (typeof window !== "undefined") {
+  window.addEventListener("resize", () => {
+    window.clearTimeout(glassLensResizeTimer);
+    glassLensResizeTimer = window.setTimeout(refreshGlassLensFilters, 120);
+  });
+}
+
+
+// ===== 全局背景图：自选图 / 免费二次元 API（nekos.best 免 key，waifu.pics 兜底）=====
+const BG_IMAGE_STORAGE_KEY = "maam_bg_image_v1";
+let bgImageDataUrl = "";
+try { bgImageDataUrl = localStorage.getItem(BG_IMAGE_STORAGE_KEY) || ""; } catch { bgImageDataUrl = ""; }
+let bgImageBusy = false;
+
+function applyBgImage(): void {
+  const rootEl = document.documentElement;
+  const has = appearanceConfig.bgImageKind !== "none" && Boolean(bgImageDataUrl);
+  rootEl.dataset.hasBgImage = has ? "true" : "false";
+  if (has) rootEl.style.setProperty("--bg-image", `url("${bgImageDataUrl}")`);
+  else rootEl.style.removeProperty("--bg-image");
+}
+
+async function compressImageToDataUrl(blob: Blob): Promise<string> {
+  const bmp = await createImageBitmap(blob);
+  const maxW = 1440;
+  const scale = Math.min(1, maxW / bmp.width);
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(bmp.width * scale);
+  canvas.height = Math.round(bmp.height * scale);
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("canvas unavailable");
+  ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL("image/jpeg", 0.82);
+}
+
+async function setBgImageFromBlob(blob: Blob, kind: "custom" | "anime"): Promise<void> {
+  bgImageDataUrl = await compressImageToDataUrl(blob);
+  try { localStorage.setItem(BG_IMAGE_STORAGE_KEY, bgImageDataUrl); } catch { /* 超限则仅本次生效 */ }
+  updateAppearanceConfig({ bgImageKind: kind });
+}
+
+async function fetchAnimeBgImage(): Promise<void> {
+  const pool = appearanceConfig.bgAnimeCategories.length
+    ? appearanceConfig.bgAnimeCategories
+    : BG_ANIME_CATEGORIES.map((c) => c.value);
+  const category = pool[Math.floor(Math.random() * pool.length)];
+  if (bgImageBusy) return;
+  bgImageBusy = true;
+  render();
+  try {
+    let imgUrl = "";
+    try {
+      const r = await fetch(`https://nekos.best/api/v2/${encodeURIComponent(category)}`);
+      if (r.ok) imgUrl = (await r.json())?.results?.[0]?.url || "";
+    } catch { /* fall through */ }
+    if (!imgUrl) {
+      const r = await fetch("https://api.waifu.pics/sfw/waifu");
+      if (r.ok) imgUrl = (await r.json())?.url || "";
+    }
+    if (!imgUrl) throw new Error("api empty");
+    const imgResp = await fetch(imgUrl);
+    if (!imgResp.ok) throw new Error(`image ${imgResp.status}`);
+    await setBgImageFromBlob(await imgResp.blob(), "anime");
+  } catch {
+    window.alert(t("背景图加载失败，请检查网络后重试"));
+  } finally {
+    bgImageBusy = false;
+    render();
+  }
 }
 
 function applyAppearance(): void {
@@ -2557,17 +2854,13 @@ function applyAppearance(): void {
   rootEl.style.setProperty("--glass-opacity", `${appearanceConfig.glassOpacity}%`);
   rootEl.style.setProperty("--corner-scale", String(appearanceConfig.cornerScale));
   rootEl.style.setProperty("--glass-refraction", String(appearanceConfig.glassRefraction));
-  if (appearanceConfig.glassMode && appearanceConfig.glassRefraction > 0 && document.body) {
-    ensureGlassLensFilter();
-    document
-      .getElementById("maam-glass-lens-disp")
-      ?.setAttribute("scale", String(-appearanceConfig.glassRefraction));
-  }
+  refreshGlassLensFilters();
   rootEl.dataset.glassRefraction =
     appearanceConfig.glassMode && appearanceConfig.glassRefraction > 0 ? "true" : "false";
   rootEl.dataset.density = appearanceConfig.density;
   rootEl.dataset.reduceMotion = appearanceConfig.reduceMotion ? "true" : "false";
   rootEl.dataset.perfMode = appearanceConfig.performanceMode ? "true" : "false";
+  applyBgImage();
 }
 
 function updateAppearanceConfig(patch: Partial<AppearanceConfig>, rerender = true): void {
@@ -2739,6 +3032,7 @@ let mobileGroupListOpen = false;
 type MobileTab = "messages" | "contacts" | "me";
 let mobileTab: MobileTab = "messages";
 let mobileQuickMenuOpen = false;
+let mobileFilterPanelOpen = false;
 let mobileContactQuery = "";
 let mobileMessagesQuery = "";
 let mobileGroupToolsOpen = false;
@@ -3851,6 +4145,13 @@ function modalOverlayClass(): string {
 }
 const groupDrafts: Record<string, string> = {};
 let groupPlusPanelOpen = false;
+let groupPlusPanelAnimate = false; // 仅打开那一次播入场动画，后续 render（流式/切回前台）不重播
+function shouldSkipForegroundRerender(): boolean {
+  if (groupPlusPanelOpen) return true;
+  if (document.querySelector(".image-viewer")) return true;
+  const ae = document.activeElement;
+  return ae instanceof HTMLTextAreaElement || ae instanceof HTMLInputElement;
+}
 const groupReplyToMsgId: Record<string, string | null> = {};
 const groupAttachedFiles: Record<string, DirectDraftAttachment[]> = {};
 const groupTargets: Record<string, AccountKey[]> = {};
@@ -9101,7 +9402,7 @@ async function closeCurrentModal(): Promise<void> {
     const overlay = document.querySelector<HTMLElement>(".inline-modal, .image-viewer");
     if (overlay && snapshot && isMobilePlatform(snapshot.platform)) {
       overlay.classList.add("modal-closing");
-      await new Promise((r) => window.setTimeout(r, 190));
+      await new Promise((r) => window.setTimeout(r, 300));
     }
     await setModal({ kind: "none" });
   } finally {
@@ -11282,6 +11583,30 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             <input id="appearance-glass-refraction-slider" class="notify-volume-slider" type="range" min="0" max="200" step="1" value="${appearanceConfig.glassRefraction}" ${appearanceConfig.glassMode ? "" : "disabled"} />
             <span id="appearance-glass-refraction-val" class="notify-volume-pct">${appearanceConfig.glassRefraction}</span>
           </div>
+        </div>
+      </div>
+
+      <div class="appearance-section">
+        <div>
+          <div class="appearance-title">${tHtml("背景图")}</div>
+          <div class="appearance-sub">${tHtml("全局背景，玻璃表面会透出图片；带轻遮罩保证文字可读")}</div>
+        </div>
+        ${appearanceConfig.bgImageKind !== "none" && bgImageDataUrl ? `<div class="appearance-bg-preview" style="background-image:url('${bgImageDataUrl}')"></div>` : ""}
+        <div class="appearance-bg-actions">
+          <label class="btn" style="cursor:pointer;">
+            ${tHtml("选择自己的图片")}
+            <input id="appearance-bg-file" type="file" accept="image/*" style="display:none;" />
+          </label>
+          <div class="appearance-bg-cats" role="group" aria-label="${tHtml("二次元分类（可多选）")}">
+            ${BG_ANIME_CATEGORIES.map((c) => {
+              const on = appearanceConfig.bgAnimeCategories.includes(c.value);
+              return `<button class="appearance-bg-cat-chip ${on ? "is-on" : ""}" data-bg-anime-cat="${c.value}" type="button" aria-pressed="${on}">${on ? "✓ " : ""}${tHtml(c.label)}</button>`;
+            }).join("")}
+            <button id="appearance-bg-anime-all-btn" class="appearance-bg-cat-chip ${appearanceConfig.bgAnimeCategories.length === BG_ANIME_CATEGORIES.length ? "is-on" : ""}" type="button">${tHtml("全选")}</button>
+          </div>
+          <button id="appearance-bg-anime-btn" class="btn" type="button" ${bgImageBusy ? "disabled" : ""}>${bgImageBusy ? tHtml("加载中…") : tHtml("二次元随机图")}</button>
+          ${appearanceConfig.bgImageKind === "anime" ? `<button id="appearance-bg-anime-next-btn" class="btn" type="button" ${bgImageBusy ? "disabled" : ""}>${tHtml("换一张")}</button>` : ""}
+          ${appearanceConfig.bgImageKind !== "none" ? `<button id="appearance-bg-clear-btn" class="btn" type="button">${tHtml("清除背景")}</button>` : ""}
         </div>
       </div>
       ${!isMobile && findRawSplitExtensionTab() ? `
@@ -14102,10 +14427,25 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         : isSafeExternalHttpUrl(mp.url) || mp.url.trim().toLowerCase().startsWith("data:")
           ? `<button class="btn primary image-viewer-save" data-media-save-url="${escapeHtml(mp.url)}" data-media-save-name="${escapeHtml(mp.name)}" data-media-save-mime="${escapeHtml(mp.mimeType ?? "")}" type="button">${isMobilePlatform(snapshot?.platform) ? tHtml("保存到相册") : tHtml("保存到下载")}</button>`
           : "";
+      const gallery = currentGroupGalleryForViewer(mp);
+      const galleryIdx = gallery
+        ? gallery.items.findIndex(
+            (g) =>
+              (mp.localPath && g.localPath === mp.localPath) ||
+              (mp.url && g.url === mp.url)
+          )
+        : -1;
+      const galleryNavHtml =
+        gallery && gallery.items.length > 1 && galleryIdx >= 0
+          ? `<button class="image-viewer-nav prev" data-image-viewer-nav="-1" type="button" aria-label="${tHtml("上一张")}" ${galleryIdx <= 0 ? "disabled" : ""}>‹</button>
+             <button class="image-viewer-nav next" data-image-viewer-nav="1" type="button" aria-label="${tHtml("下一张")}" ${galleryIdx >= gallery.items.length - 1 ? "disabled" : ""}>›</button>
+             <div class="image-viewer-counter">${galleryIdx + 1} / ${gallery.items.length}</div>`
+          : "";
       return `
       <div class="image-viewer" role="dialog" aria-modal="true">
         <img id="image-viewer-img" class="image-viewer-img" src="${escapeHtml(readyUrl)}" alt="${escapeHtml(mp.name)}" draggable="false" />
         <button id="modal-cancel-btn" class="image-viewer-close" type="button" aria-label="${tHtml("关闭")}">×</button>
+        ${galleryNavHtml}
         ${saveBtn}
       </div>`;
     } else if (mp.mediaKind === "image") {
@@ -14705,9 +15045,9 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
       <div class="mobile-im-title">${tHtml("叠号")}</div>
       <div class="mobile-im-header-actions">
         <button id="mobile-chat-sort-toggle-btn" class="ghost-icon-btn mobile-sort-btn ${desktopChatSortMode === "recent" ? "active" : ""}" data-chat-sort-toggle="1" type="button" title="${desktopChatSortMode === "recent" ? tHtml("当前：新消息置前（点击切回固定顺序）") : tHtml("当前：固定顺序，可拖动排序（点击切为新消息置前）")}" aria-label="${tHtml("消息列表排序")}">${ICON_SORT}<span>${desktopChatSortMode === "recent" ? tHtml("最近") : tHtml("固定")}</span></button>
-        <button id="mobile-quick-menu-btn" class="ghost-icon-btn mobile-plus-btn" type="button" title="${tHtml("快捷菜单")}" aria-label="${tHtml("快捷菜单")}">${ICON_PLUS}</button>
+        <button id="mobile-filter-panel-btn" class="ghost-icon-btn mobile-plus-btn ${mobileFilterPanelOpen ? "active" : ""}" type="button" title="${tHtml("分组筛选")}" aria-label="${tHtml("分组筛选")}">${ICON_SETTINGS}</button>
       </div>
-      ${renderMobileQuickMenu(state)}
+      ${mobileFilterPanelOpen ? `<div class="mobile-filter-panel">${renderChatPlatformFilterBar(state, "mobile")}</div>` : ""}
     </div>
     <div class="mobile-search-bar wx-mob-search-bar">
       <span class="mobile-search-icon">${ICON_SEARCH}</span>
@@ -14715,7 +15055,6 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
       ${mobileMessagesQuery ? `<button id="mobile-messages-search-clear" class="mini-link-btn" type="button">${tHtml("清空")}</button>` : ""}
     </div>
     ${renderSponsorBannerStrip("mobile")}
-    ${renderChatPlatformFilterBar(state, "mobile")}
     ${conflictsHtml}
     <div class="mobile-im-scroll">${bodyHtml}</div>
   `;
@@ -14738,7 +15077,6 @@ function renderMobileContactsTab(state: ManagerSnapshot): string {
         <span class="qq-section-icon">${ICON_GROUP}</span>
         <span class="qq-section-title">${tHtml("我的群聊")}</span>
         <span class="qq-section-count">${filteredGroups.length}</span>
-        <button id="create-group-btn" class="qq-head-add-btn" type="button" title="${tHtml("创建群聊")}" aria-label="${tHtml("创建群聊")}">${ICON_PLUS}</button>
       </div>
       ${
         groupsCollapsed
@@ -14746,7 +15084,7 @@ function renderMobileContactsTab(state: ManagerSnapshot): string {
           : `<div class="qq-section-body">
               ${
                 filteredGroups.length === 0
-                  ? `<div class="qq-empty-hint">${query ? t("无匹配群聊") : t("暂无群聊，点击右侧 + 创建")}</div>`
+                  ? `<div class="qq-empty-hint">${query ? t("无匹配群聊") : t("暂无群聊，点击右上角 + 创建")}</div>`
                   : filteredGroups
                       .map((g, gIdx) => {
                         const active = state.activeGroupId === g.id;
@@ -14831,7 +15169,6 @@ function renderMobileContactsTab(state: ManagerSnapshot): string {
               </div>
             ` : ""}
             ${p.isCustom ? `<button class="qq-head-add-btn danger" data-delete-custom-provider="${escapeHtml(p.id)}" type="button" title="${tHtml("删除自定义站点")}">${ICON_TRASH}</button>` : ""}
-            <button class="qq-head-add-btn ${isUnsupportedProvider(p) ? "is-unsupported" : ""}" data-quick-add-provider="${escapeHtml(p.id)}" type="button" title="${isUnsupportedProvider(p) ? tHtml("暂未支持") : tHtml("新增 {0} 账号", escapeHtml(localizeProviderShortName(p)))}" aria-label="${tHtml("新增账号")}" ${isUnsupportedProvider(p) ? `disabled aria-disabled="true"` : ""}>${ICON_PLUS}</button>
           </div>
           ${
             collapsed
@@ -14839,7 +15176,7 @@ function renderMobileContactsTab(state: ManagerSnapshot): string {
               : `<div class="qq-section-body">
                   ${
                     filteredAccs.length === 0
-                      ? `<div class="qq-empty-hint">${tHtml("暂无账号，点击右侧 + 新增")}</div>`
+                      ? `<div class="qq-empty-hint">${tHtml("暂无账号，点击右上角 + 新增")}</div>`
                       : filteredAccs
                           .map((acc, idx) =>
                             renderAccountRowHtml(
@@ -14946,7 +15283,7 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
 
   return `
     <div class="mobile-im-header wx-mob-header">
-      <div class="mobile-im-title">${tHtml("我")}</div>
+      <div class="mobile-im-title">${tHtml("设置")}</div>
     </div>
     <div class="mobile-im-scroll">
       <div class="me-scroll-content">
@@ -15554,7 +15891,7 @@ function renderHistory({ owner, before, history }: ReturnType<typeof chatPage>):
   return button + history.map((message) => {
     const name = message.role === "user" ? t("我") : message.senderName;
     const role = message.role === "user" ? "user" : "assistant";
-    const content = message.noteActions?.length ? stripNoteActionBlocksForDisplay(message.content) : message.content;
+    const content = stripMediaMarkdownFromContent(message.noteActions?.length ? stripNoteActionBlocksForDisplay(message.content) : message.content, message.media);
     return `<div class="group-msg ${role}" data-msg-id="${escapeHtml(message.id)}">
       <div class="group-msg-col">
         <div class="group-msg-head">${escapeHtml(name)} · ${escapeHtml(formatChatDividerTime(message.createdAtMs))}</div>
@@ -15665,7 +16002,7 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
                     <div class="group-msg-user-col">
                       <div class="group-bubble user">
                         ${userMediaHtml}
-                        ${msg.content.trim() ? `<div class="group-msg-text md-rendered">${renderMessageTextWithMentions(msg.content, [])}</div>` : ""}
+                        ${stripMediaMarkdownFromContent(msg.content, userMedia).trim() ? `<div class="group-msg-text md-rendered">${renderMessageTextWithMentions(stripMediaMarkdownFromContent(msg.content, userMedia), [])}</div>` : ""}
                       </div>
                       ${msg.content.trim() || userMedia.length > 0 ? `<div class="chat-msg-actions user">${msg.content.trim() ? `<button class="mini-link-btn" data-copy-direct-msg-id="${escapeHtml(msg.id)}" type="button">${tHtml("复制")}</button><button class="mini-link-btn" data-save-note-direct-id="${escapeHtml(msg.id)}" type="button">${tHtml("存笔记")}</button>` : ""}<button class="mini-link-btn" data-resend-direct-msg-id="${escapeHtml(msg.id)}" type="button" ${cueDirectSending ? "disabled" : ""}>${tHtml("重发")}</button></div>` : ""}
                     </div>
@@ -15688,9 +16025,10 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
               const mediaItems = msg.media ?? [];
               const mediaHtml = renderMessageMediaHtml(mediaItems, { providerId: cfg.providerId, accountUuid: cfg.uuid });
               const hasNoteActions = (msg.noteActions?.length ?? 0) > 0;
-              const displayDirectContent = hasNoteActions
-                ? stripNoteActionBlocksForDisplay(msg.content)
-                : msg.content;
+              const displayDirectContent = stripMediaMarkdownFromContent(
+                hasNoteActions ? stripNoteActionBlocksForDisplay(msg.content) : msg.content,
+                mediaItems
+              );
               const noteActionsHtml = renderAiNoteActionsHtml(
                 state,
                 "direct",
@@ -17684,8 +18022,9 @@ function renderGroupMessagesHtml(
                   })()
                 : "";
               const userMediaHtml = renderMessageMediaHtml(msg.media ?? []);
-              const userTextHtml = msg.content.trim()
-                ? `<div class="group-msg-text md-rendered">${renderMessageTextWithMentions(msg.content, memberAliases)}</div>`
+              const userDisplayContent = stripMediaMarkdownFromContent(msg.content, msg.media);
+              const userTextHtml = userDisplayContent.trim()
+                ? `<div class="group-msg-text md-rendered">${renderMessageTextWithMentions(userDisplayContent, memberAliases)}</div>`
                 : !userMediaHtml
                   ? `<div class="group-msg-text md-rendered"></div>`
                   : "";
@@ -17762,9 +18101,10 @@ function renderGroupMessagesHtml(
             const mediaHtml = renderMessageMediaHtml(mediaItems, senderKey ? { providerId: senderKey.providerId, accountUuid: senderKey.uuid } : undefined);
 
             const hasNoteActions = (msg.noteActions?.length ?? 0) > 0;
-            const displayGroupContent = hasNoteActions
-              ? stripNoteActionBlocksForDisplay(msg.content)
-              : msg.content;
+            const displayGroupContent = stripMediaMarkdownFromContent(
+              hasNoteActions ? stripNoteActionBlocksForDisplay(msg.content) : msg.content,
+              mediaItems
+            );
             const noteActionsHtml = renderAiNoteActionsHtml(
               state,
               "group",
@@ -18318,7 +18658,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
           }
           `
             : `
-        <div class="group-plus-panel ${groupPlusPanelOpen ? "open" : ""}">
+        <div class="group-plus-panel ${groupPlusPanelOpen ? "open" : ""} ${groupPlusPanelAnimate ? "panel-anim" : ""}">
           <div class="group-plus-actions">
             <button id="group-attach-btn" class="group-plus-action" type="button" ${groupSending ? "disabled" : ""}><span class="group-plus-action-icon">＋</span><span>${tHtml("图片 / 文件")}</span></button>
             <button id="group-template-btn" class="group-plus-action" type="button"><span class="group-plus-action-icon">${ICON_TEMPLATE}</span><span>${tHtml("快捷指令")}</span></button>
@@ -18643,7 +18983,7 @@ function render(): void {
             </button>
             <button class="mobile-nav-item ${mobileTab === "me" ? "active" : ""}" data-mobile-tab="me" type="button">
               <span class="mobile-nav-icon">${ICON_ME}${hasAppUpdate ? `<span class="update-dot" aria-hidden="true"></span>` : ""}</span>
-              <span class="mobile-nav-label">${tHtml("我")}</span>
+              <span class="mobile-nav-label">${tHtml("设置")}</span>
             </button>
           </nav>
           ${renderDesktopNoticeToast(snapshot)}
@@ -18808,6 +19148,7 @@ function render(): void {
         onSelect: (el) => el.click(),
       }
     );
+    refreshGlassLensFilters();
   }
   if (preservedVideos.size > 0) {
     root.querySelectorAll<HTMLVideoElement>("video.group-media-video[data-video-key]").forEach((newVideo) => {
@@ -19395,12 +19736,80 @@ function bindGroupMessageRegionEvents(
 }
 
 
+/** #8 查看器画廊：仅群聊视图下收集当前群全部图片；其它入口（直聊/附件托盘）返回 null。 */
+function currentGroupGalleryForViewer(
+  mp: Extract<ModalMode, { kind: "media-preview" }>
+): { items: GroupMediaAttachment[] } | null {
+  if (!snapshot || viewMode !== "groups" || !snapshot.activeGroupId) return null;
+  const group = snapshot.groupChats.find((g) => g.id === snapshot!.activeGroupId);
+  if (!group) return null;
+  const items = collectGroupGalleryImages(group);
+  const hit = items.some(
+    (g) => (mp.localPath && g.localPath === mp.localPath) || (mp.url && g.url === mp.url)
+  );
+  return hit ? { items } : null;
+}
+
+let imageViewerNavBusy = false;
+async function navigateImageViewer(dir: 1 | -1): Promise<void> {
+  if (imageViewerNavBusy || modal.kind !== "media-preview") return;
+  const mp = modal;
+  const gallery = currentGroupGalleryForViewer(mp);
+  if (!gallery) return;
+  const idx = gallery.items.findIndex(
+    (g) => (mp.localPath && g.localPath === mp.localPath) || (mp.url && g.url === mp.url)
+  );
+  const next = gallery.items[idx + dir];
+  if (idx < 0 || !next) return;
+  imageViewerNavBusy = true;
+  try {
+    mp.url = next.url;
+    mp.localPath = next.localPath ?? null;
+    mp.mimeType = next.mimeType ?? null;
+    mp.name = next.name || t("生成图片");
+    mp.sizeBytes = next.sizeBytes ?? null;
+    mp.error = null;
+    mp.loadedBlobUrl = next.localPath
+      ? mediaObjectUrlCache.get(next.localPath) ?? null
+      : null;
+    mp.loading = Boolean(next.localPath && !mp.loadedBlobUrl && !next.url);
+    render();
+    if (next.localPath && !mp.loadedBlobUrl) {
+      try {
+        const blobUrl = await getOrCreateMediaBlobUrl(next.localPath);
+        if (modal === mp && mp.localPath === next.localPath) {
+          mp.loadedBlobUrl = blobUrl;
+          mp.loading = false;
+          render();
+        }
+      } catch (err) {
+        if (modal === mp && mp.localPath === next.localPath) {
+          mp.loading = false;
+          mp.error = String(err);
+          render();
+        }
+      }
+    }
+  } finally {
+    imageViewerNavBusy = false;
+  }
+}
+
+// 拖动退出/切图后抑制随之而来的 click（否则点空白关闭会误触发）
+let imageViewerSuppressClickUntil = 0;
+
 function bindImageViewerGestures(): void {
+  const viewer = document.querySelector<HTMLElement>(".image-viewer");
   const img = document.querySelector<HTMLImageElement>("#image-viewer-img");
-  if (!img) return;
+  if (!viewer || !img) return;
   let scale = 1, tx = 0, ty = 0;
   const pointers = new Map<number, { x: number; y: number }>();
   let pinchDist = 0, pinchScale = 1, lastTap = 0;
+  // 单指未缩放手势：方向锁定（纵向=下滑退出，横向=切图）
+  let dragAxis: "" | "x" | "y" = "";
+  let dragStartX = 0, dragStartY = 0, dragDX = 0, dragDY = 0;
+  let lastMoveAt = 0, lastMoveX = 0, lastMoveY = 0;
+  let velX = 0, velY = 0;
   const apply = () => {
     img.style.transform = `translate(${tx}px, ${ty}px) scale(${scale})`;
   };
@@ -19410,6 +19819,20 @@ function bindImageViewerGestures(): void {
     tx = Math.max(-maxX, Math.min(maxX, tx));
     ty = Math.max(-maxY, Math.min(maxY, ty));
   };
+  const setDragFade = (progress: number) => {
+    viewer.style.setProperty("--iv-fade", String(Math.max(0, Math.min(1, progress))));
+  };
+  const snapBack = () => {
+    img.classList.add("zoom-anim");
+    tx = 0; ty = 0; apply(); setDragFade(0);
+    window.setTimeout(() => img.classList.remove("zoom-anim"), 220);
+  };
+  viewer.querySelectorAll<HTMLButtonElement>("[data-image-viewer-nav]").forEach((btn) => {
+    btn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      void navigateImageViewer(btn.dataset.imageViewerNav === "1" ? 1 : -1);
+    });
+  });
   img.addEventListener("pointerdown", (ev) => {
     img.setPointerCapture(ev.pointerId);
     pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
@@ -19417,6 +19840,13 @@ function bindImageViewerGestures(): void {
       const [a, b] = [...pointers.values()];
       pinchDist = Math.hypot(a.x - b.x, a.y - b.y);
       pinchScale = scale;
+      dragAxis = "";
+    } else if (pointers.size === 1) {
+      dragAxis = "";
+      dragStartX = lastMoveX = ev.clientX;
+      dragStartY = lastMoveY = ev.clientY;
+      dragDX = 0; dragDY = 0; velX = 0; velY = 0;
+      lastMoveAt = performance.now();
     }
     const now = Date.now();
     if (pointers.size === 1 && now - lastTap < 300) {
@@ -19426,6 +19856,7 @@ function bindImageViewerGestures(): void {
       apply();
       window.setTimeout(() => img.classList.remove("zoom-anim"), 220);
       lastTap = 0;
+      dragAxis = "";
     } else {
       lastTap = now;
     }
@@ -19440,13 +19871,84 @@ function bindImageViewerGestures(): void {
       scale = Math.max(1, Math.min(5, pinchScale * (dist / pinchDist)));
       if (scale === 1) { tx = 0; ty = 0; }
       clampPan(); apply();
-    } else if (pointers.size === 1 && scale > 1) {
+      return;
+    }
+    if (pointers.size !== 1) return;
+    if (scale > 1) {
+      // 放大状态：只平移，不切图、不下滑退出
       tx += ev.clientX - prev.x;
       ty += ev.clientY - prev.y;
       clampPan(); apply();
+      return;
+    }
+    const now = performance.now();
+    const dt = Math.max(1, now - lastMoveAt);
+    velX = (ev.clientX - lastMoveX) / dt;
+    velY = (ev.clientY - lastMoveY) / dt;
+    lastMoveAt = now; lastMoveX = ev.clientX; lastMoveY = ev.clientY;
+    dragDX = ev.clientX - dragStartX;
+    dragDY = ev.clientY - dragStartY;
+    if (!dragAxis && Math.hypot(dragDX, dragDY) > 10) {
+      dragAxis = Math.abs(dragDY) >= Math.abs(dragDX) ? "y" : "x";
+    }
+    if (dragAxis === "y") {
+      // 下滑跟随：位移 + 缩小 + 背景淡出；上滑只给轻微阻尼
+      const dy = dragDY > 0 ? dragDY : dragDY * 0.25;
+      const shrink = 1 - Math.min(Math.max(dragDY, 0) / 900, 0.22);
+      img.style.transform = `translate(0px, ${dy}px) scale(${shrink})`;
+      setDragFade(Math.max(dragDY, 0) / 320);
+    } else if (dragAxis === "x") {
+      img.style.transform = `translate(${dragDX}px, 0px) scale(1)`;
     }
   });
-  const release = (ev: PointerEvent) => { pointers.delete(ev.pointerId); };
+  const release = (ev: PointerEvent) => {
+    const wasSingle = pointers.size === 1 && pointers.has(ev.pointerId);
+    pointers.delete(ev.pointerId);
+    if (!wasSingle || scale > 1 || !dragAxis) {
+      if (pointers.size === 0) { dragAxis = ""; setDragFade(0); }
+      return;
+    }
+    const axis = dragAxis;
+    dragAxis = "";
+    if (Math.hypot(dragDX, dragDY) > 8) {
+      imageViewerSuppressClickUntil = Date.now() + 350;
+    }
+    if (axis === "y") {
+      const shouldClose = dragDY > 110 || (dragDY > 36 && velY > 0.55);
+      if (shouldClose) {
+        img.classList.add("zoom-anim");
+        img.style.transform = `translate(0px, ${Math.max(dragDY, 160)}px) scale(0.88)`;
+        img.style.opacity = "0";
+        setDragFade(1);
+        window.setTimeout(() => void closeCurrentModal(), 170);
+      } else {
+        snapBack();
+      }
+    } else {
+      const shouldNav = Math.abs(dragDX) > 64 || (Math.abs(dragDX) > 28 && Math.abs(velX) > 0.5);
+      if (shouldNav) {
+        const dir = dragDX < 0 ? 1 : -1;
+        // 先滑出再切图；到头（无下一张）则回弹
+        const mpNow = modal.kind === "media-preview" ? modal : null;
+        const gallery = mpNow ? currentGroupGalleryForViewer(mpNow) : null;
+        const idx = gallery && mpNow
+          ? gallery.items.findIndex(
+              (g) => (mpNow.localPath && g.localPath === mpNow.localPath) || (mpNow.url && g.url === mpNow.url)
+            )
+          : -1;
+        if (gallery && idx >= 0 && gallery.items[idx + dir]) {
+          img.classList.add("zoom-anim");
+          img.style.transform = `translate(${dir * -window.innerWidth * 0.6}px, 0px) scale(0.96)`;
+          img.style.opacity = "0.25";
+          window.setTimeout(() => void navigateImageViewer(dir as 1 | -1), 150);
+        } else {
+          snapBack();
+        }
+      } else {
+        snapBack();
+      }
+    }
+  };
   img.addEventListener("pointerup", release);
   img.addEventListener("pointercancel", release);
   img.addEventListener("wheel", (ev) => {
@@ -19693,6 +20195,61 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       rerenderPreservingScroll();
     });
   });
+
+  document.querySelector("#mobile-filter-panel-btn")?.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    mobileFilterPanelOpen = !mobileFilterPanelOpen;
+    rerenderPreservingScroll();
+  });
+
+  // 消息列表左右滑动切换分组（方向锁定，避免与纵向滚动冲突）
+  (() => {
+    const scrollEl = document.querySelector<HTMLElement>(".mobile-im-scroll");
+    if (!scrollEl || !snapshot) return;
+    let sx = 0, sy = 0, locked: "x" | "y" | null = null, tracking = false;
+    scrollEl.addEventListener("touchstart", (ev) => {
+      if (ev.touches.length !== 1) { tracking = false; return; }
+      sx = ev.touches[0].clientX; sy = ev.touches[0].clientY;
+      locked = null; tracking = true;
+    }, { passive: true });
+    scrollEl.addEventListener("touchmove", (ev) => {
+      if (!tracking || ev.touches.length !== 1) return;
+      const dx = ev.touches[0].clientX - sx;
+      const dy = ev.touches[0].clientY - sy;
+      if (!locked && Math.hypot(dx, dy) > 14) locked = Math.abs(dx) > Math.abs(dy) * 1.4 ? "x" : "y";
+      if (locked === "x") {
+        ev.preventDefault();
+        const list = scrollEl.querySelector<HTMLElement>(".im-chat-list");
+        if (list) list.style.transform = `translateX(${dx * 0.35}px)`;
+      }
+    }, { passive: false });
+    scrollEl.addEventListener("touchend", (ev) => {
+      if (!tracking) return;
+      tracking = false;
+      const list = scrollEl.querySelector<HTMLElement>(".im-chat-list");
+      if (list) { list.style.transition = "transform 0.22s ease"; list.style.transform = ""; }
+      if (locked !== "x" || !snapshot) return;
+      const dx = ev.changedTouches[0].clientX - sx;
+      if (Math.abs(dx) < 56) return;
+      const pills = buildChatPlatformFilterPills(snapshot).filter((pl) => !isUnsupportedProviderId(pl.id, snapshot!));
+      const cur = resolveEffectiveChatFilter(pills);
+      const idx = pills.findIndex((pl) => pl.id === cur);
+      const nextIdx = dx < 0 ? idx + 1 : idx - 1;
+      if (idx < 0 || nextIdx < 0 || nextIdx >= pills.length) return;
+      mobileFilterPanelOpen = false;
+      setChatPlatformFilter(pills[nextIdx].id);
+      rerenderPreservingScroll();
+      const nl = document.querySelector<HTMLElement>(".mobile-im-scroll .im-chat-list");
+      if (nl) {
+        nl.style.transform = `translateX(${dx < 0 ? 36 : -36}px)`;
+        nl.style.opacity = "0.4";
+        requestAnimationFrame(() => {
+          nl.style.transition = "transform 0.24s ease, opacity 0.24s ease";
+          nl.style.transform = ""; nl.style.opacity = "";
+        });
+      }
+    }, { passive: true });
+  })();
 
   document.querySelector("#mobile-quick-menu-btn")?.addEventListener("click", (ev) => {
     ev.stopPropagation();
@@ -20035,6 +20592,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         syncDesktopOverlayActive();
       }
       setChatPlatformFilter(next);
+      mobileFilterPanelOpen = false;
       if (isDesktop && targetSwitch?.kind === "group") {
         viewMode = "groups";
         cueStageError = "";
@@ -22245,7 +22803,14 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         onError(t("读取文件「{0}」失败", file.name));
       }
     }
-    store[key] = current;
+    // 同一附件双触发（粘贴+选择）去重：name+size+内容指纹相同只留一份
+    const seenAttach = new Set<string>();
+    store[key] = current.filter((f) => {
+      const fp = `${f.name}|${f.size}|${f.localPath ?? ""}|${(f.dataBase64 ?? "").length}|${(f.dataBase64 ?? "").slice(0, 64)}|${(f.textContent ?? "").length}`;
+      if (seenAttach.has(fp)) return false;
+      seenAttach.add(fp);
+      return true;
+    });
     rerenderPreservingScroll();
   };
 
@@ -22335,7 +22900,9 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
 
   document.querySelector("#group-plus-btn")?.addEventListener("click", () => {
     groupPlusPanelOpen = !groupPlusPanelOpen;
+    groupPlusPanelAnimate = groupPlusPanelOpen;
     render();
+    groupPlusPanelAnimate = false;
   });
   document.querySelector("#group-attach-btn")?.addEventListener("click", () => {
     const gid = state.activeGroupId;
@@ -22754,6 +23321,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       groupDrafts[activeGid] = nextVal;
       const nextCursor = activeMentionStart + inserted.length;
       groupInputEl.setSelectionRange(nextCursor, nextCursor);
+      autoResizeComposerTextarea(groupInputEl);
       hideMentionMenu();
       syncInlineMentionAutoExclusion();
       updateComposerHint();
@@ -22838,6 +23406,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     );
 
     autoResizeComposerTextarea(groupInputEl);
+    requestAnimationFrame(() => autoResizeComposerTextarea(groupInputEl));
     groupInputEl.addEventListener("input", () => {
       groupDrafts[activeGid] = groupInputEl.value;
       autoResizeComposerTextarea(groupInputEl);
@@ -25971,6 +26540,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     };
 
     autoResizeComposerTextarea(cueDirectInput);
+    requestAnimationFrame(() => autoResizeComposerTextarea(cueDirectInput));
     cueDirectInput?.addEventListener("input", () => {
       cueDirectDrafts[activeDraftKey] = cueDirectInput.value;
       autoResizeComposerTextarea(cueDirectInput);
@@ -26531,6 +27101,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       let dragChatId: string | null = null;
       let dragChatPinned = false;
       let dragOrigVisibleIds: string[] = [];
+      let dragGrabOffsetY = 0;
+      let dragTranslateY = 0;
 
       const clearPressTimer = () => {
         if (pressTimer !== null) {
@@ -26546,6 +27118,9 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           return;
         }
         dragActive = false;
+        dragRow.style.transition = "transform 0.22s cubic-bezier(0.2,0.9,0.25,1.1)";
+        dragRow.style.transform = "";
+        dragTranslateY = 0;
         dragRow.classList.remove("mob-dragging");
         dragParent.classList.remove("mob-drag-active");
         suppressMobileRowClickUntilMs = Date.now() + 350;
@@ -26645,6 +27220,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
             pressTimer = null;
             if (dragCancelled || !dragRow || !dragParent) return;
             dragActive = true;
+            dragGrabOffsetY = startY - dragRow.getBoundingClientRect().top;
+            dragTranslateY = 0;
             dragRow.classList.add("mob-dragging");
             dragParent.classList.add("mob-drag-active");
             try {
@@ -26686,19 +27263,38 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           const dragIdx = siblings.indexOf(dragRow);
           if (dragIdx === -1) return;
           const y = touch.clientY;
+          // 被拖项跟随手指浮起
+          const naturalTop = dragRow.getBoundingClientRect().top - dragTranslateY;
+          dragTranslateY = y - dragGrabOffsetY - naturalTop;
+          dragRow.style.transition = "none";
+          dragRow.style.transform = `translateY(${dragTranslateY}px) scale(1.03)`;
           for (let i = 0; i < siblings.length; i++) {
             const sib = siblings[i];
             if (sib === dragRow) continue;
             const rect = sib.getBoundingClientRect();
             const mid = rect.top + rect.height / 2;
-            if (i < dragIdx && y < mid) {
-              dragParent.insertBefore(dragRow, sib);
-              break;
-            }
-            if (i > dragIdx && y > mid) {
-              dragParent.insertBefore(dragRow, sib.nextElementSibling);
-              break;
-            }
+            const shouldMove = (i < dragIdx && y < mid) || (i > dragIdx && y > mid);
+            if (!shouldMove) continue;
+            // FLIP：记录让位前位置，重排后平滑流动
+            const beforeTops = new Map<HTMLElement, number>();
+            siblings.forEach((el) => { if (el !== dragRow) beforeTops.set(el, el.getBoundingClientRect().top); });
+            if (i < dragIdx) dragParent.insertBefore(dragRow, sib);
+            else dragParent.insertBefore(dragRow, sib.nextElementSibling);
+            beforeTops.forEach((top, el) => {
+              const delta = top - el.getBoundingClientRect().top;
+              if (!delta) return;
+              el.style.transition = "none";
+              el.style.transform = `translateY(${delta}px)`;
+              requestAnimationFrame(() => {
+                el.style.transition = "transform 0.26s cubic-bezier(0.2,0.9,0.25,1.05)";
+                el.style.transform = "";
+              });
+            });
+            // 重排后保持被拖项贴手指
+            const newNaturalTop = dragRow.getBoundingClientRect().top - dragTranslateY;
+            dragTranslateY = y - dragGrabOffsetY - newNaturalTop;
+            dragRow.style.transform = `translateY(${dragTranslateY}px) scale(1.03)`;
+            break;
           }
         },
         { passive: false }
@@ -29181,6 +29777,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     if (ev.target === ev.currentTarget) void handleCloseModalClick();
   });
   document.querySelector<HTMLElement>(".image-viewer")?.addEventListener("click", (ev) => {
+    if (Date.now() < imageViewerSuppressClickUntil) return;
     if (ev.target === ev.currentTarget) void handleCloseModalClick();
   });
   bindImageViewerGestures();
@@ -30300,6 +30897,34 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     if (valEl) valEl.textContent = `${val}`;
     updateAppearanceConfig({ glassRefraction: val }, false);
   });
+
+  document.querySelector<HTMLInputElement>("#appearance-bg-file")?.addEventListener("change", async (ev) => {
+    const file = (ev.currentTarget as HTMLInputElement).files?.[0];
+    if (file) { try { await setBgImageFromBlob(file, "custom"); } catch { window.alert(t("图片读取失败")); } }
+  });
+  document.querySelectorAll<HTMLButtonElement>("[data-bg-anime-cat]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const value = btn.dataset.bgAnimeCat || "";
+      const cur = appearanceConfig.bgAnimeCategories;
+      const next = cur.includes(value) ? cur.filter((v) => v !== value) : [...cur, value];
+      if (!next.length) return; // 至少保留一个勾选
+      updateAppearanceConfig({ bgAnimeCategories: next });
+    });
+  });
+  document.querySelector("#appearance-bg-anime-all-btn")?.addEventListener("click", () => {
+    updateAppearanceConfig({ bgAnimeCategories: BG_ANIME_CATEGORIES.map((c) => c.value) });
+  });
+  document.querySelector("#appearance-bg-anime-btn")?.addEventListener("click", () => {
+    void fetchAnimeBgImage();
+  });
+  document.querySelector("#appearance-bg-anime-next-btn")?.addEventListener("click", () => {
+    void fetchAnimeBgImage();
+  });
+  document.querySelector("#appearance-bg-clear-btn")?.addEventListener("click", () => {
+    bgImageDataUrl = "";
+    try { localStorage.removeItem(BG_IMAGE_STORAGE_KEY); } catch { /* ignore */ }
+    updateAppearanceConfig({ bgImageKind: "none" });
+  });
   document.querySelector<HTMLInputElement>("#appearance-reduce-motion")?.addEventListener("change", (ev) => {
     updateAppearanceConfig({ reduceMotion: Boolean((ev.currentTarget as HTMLInputElement).checked) }, false);
   });
@@ -31319,8 +31944,14 @@ async function bootstrap(): Promise<void> {
         document.documentElement.style.removeProperty("--ios-vv-top");
       }
     };
+    let lastViewportWidth = window.innerWidth;
     const handleRotateOrResize = () => {
-      window.scrollTo(0, 0);
+      // 切回前台/键盘/导航栏显隐只变高度：不 scrollTo、不整页重排，防抖动；
+      // 仅宽度变化（旋转/分屏）才复位滚动。
+      if (window.innerWidth !== lastViewportWidth) {
+        lastViewportWidth = window.innerWidth;
+        window.scrollTo(0, 0);
+      }
       syncIosViewport();
     };
     syncIosViewport();
@@ -31456,7 +32087,7 @@ async function bootstrap(): Promise<void> {
     void refreshWelfareData(false, true);
   }, 5 * 60 * 1000);
   window.addEventListener("focus", () => {
-    if (clearUnreadForActiveSelection(snapshot)) {
+    if (clearUnreadForActiveSelection(snapshot) && !shouldSkipForegroundRerender()) {
       rerenderPreservingScroll();
     }
     if (snapshot && !isMobilePlatform(snapshot.platform)) {
@@ -31604,11 +32235,11 @@ async function bootstrap(): Promise<void> {
         lastSyncedDesktopLayoutKey = "";
         syncDesktopLeftPaneWidthToBackend(false);
       }
-      if (clearUnreadForActiveSelection(snapshot)) {
+      if (clearUnreadForActiveSelection(snapshot) && !shouldSkipForegroundRerender()) {
         rerenderPreservingScroll();
       }
       void maybeAutoCheckForUpdates();
-      triggerSilentSelfHostedPull();
+      if (!shouldSkipForegroundRerender()) triggerSilentSelfHostedPull();
     }
   });
   } catch (err) {
