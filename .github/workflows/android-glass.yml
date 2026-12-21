@@ -71,8 +71,27 @@ jobs:
           sha=$(sha256sum "$apk" | cut -d' ' -f1)
           size=$(stat -c%s "$apk")
           url="https://github.com/${{ github.repository }}/releases/download/$tag/account-manager-$version-android.apk"
-          cat > "$RUNNER_TEMP/latest.json" <<JSON
-          {"version":"$version","notes":"叠号玻璃版 $version","platforms":{"android":{"url":"$url","sha256":"$sha","filename":"account-manager-$version-android.apk","size":$size}}}
-          JSON
+          # 更新内容取 GLASS-MODE.md 标记段，缺失时用默认文案
+          python3 - "$version" "$url" "$sha" "$size" <<'PY'
+          import json, os, re, sys
+          version, url, sha, size = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
+          notes = ""
+          try:
+              text = open("GLASS-MODE.md", encoding="utf-8").read()
+              m = re.search(r"<!-- release-notes:start -->(.*?)<!-- release-notes:end -->", text, re.S)
+              if m:
+                  notes = m.group(1).strip()
+          except OSError:
+              pass
+          if not notes:
+              notes = f"叠号 {version} 自动构建发布，App 内检查更新走此版本。"
+          tmp = os.environ["RUNNER_TEMP"]
+          open(os.path.join(tmp, "release-notes.md"), "w", encoding="utf-8").write(notes + "\n")
+          manifest = {"version": version, "notes": notes,
+                      "platforms": {"android": {"url": url, "sha256": sha,
+                      "filename": f"account-manager-{version}-android.apk", "size": size}}}
+          open(os.path.join(tmp, "latest.json"), "w", encoding="utf-8").write(
+              json.dumps(manifest, ensure_ascii=False))
+          PY
           gh release delete "$tag" --yes --cleanup-tag || true
-          gh release create "$tag" "$apk" "$RUNNER_TEMP/latest.json" --title "叠号玻璃版 $version" --notes "自动构建发布，App 内检查更新走此版本。"
+          gh release create "$tag" "$apk" "$RUNNER_TEMP/latest.json" --title "叠号 $version" --notes-file "$RUNNER_TEMP/release-notes.md"
