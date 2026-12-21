@@ -10,6 +10,7 @@ import android.content.MutableContextWrapper
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.Outline
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
@@ -23,6 +24,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewOutlineProvider
 import android.webkit.DownloadListener
 import android.webkit.JavascriptInterface
 import android.webkit.MimeTypeMap
@@ -39,6 +41,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
@@ -77,6 +80,7 @@ class AccountWebActivity : AppCompatActivity() {
 
     private lateinit var headerTitleView: TextView
     private lateinit var headerIconView: TextView
+    private lateinit var headerLogoView: ImageView
     private lateinit var backBtn: Button
     private lateinit var refreshBtn: Button
     private lateinit var closePopupBtn: Button
@@ -1378,13 +1382,36 @@ class AccountWebActivity : AppCompatActivity() {
             }
         }
 
-        // AI 名称改图标：服务商首字母玻璃圆图标在上，昵称在下居中（不再显示「Muse · 2号」一行）
+        // AI 真图标在上、昵称在下居中：服务商 logo 圆形裁切 + 玻璃底，
+        // 无内置 logo 的自定义服务商回退首字母（不再显示「Muse · 2号」一行）
+        headerLogoView = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            visibility = View.GONE
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+        }
         headerIconView = TextView(this).apply {
             setTextColor(titleColor)
             textSize = 15f
             gravity = Gravity.CENTER
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+        }
+        val headerIconWrap = FrameLayout(this).apply {
             background = glassCapsule()
+            clipToOutline = true
+            outlineProvider = object : ViewOutlineProvider() {
+                override fun getOutline(view: View, outline: Outline) {
+                    outline.setOval(0, 0, view.width, view.height)
+                }
+            }
             layoutParams = LinearLayout.LayoutParams(dp(34), dp(34))
+            addView(headerLogoView)
+            addView(headerIconView)
         }
         headerTitleView = TextView(this).apply {
             setTextColor(titleColor)
@@ -1406,7 +1433,7 @@ class AccountWebActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.CENTER,
             )
-            addView(headerIconView)
+            addView(headerIconWrap)
             addView(headerTitleView)
         }
 
@@ -1661,6 +1688,35 @@ class AccountWebActivity : AppCompatActivity() {
         LegacyCookieVault.snapshotFromCookieManager(applicationContext, spec.uuid, urls, visited)
     }
 
+    // 顶栏图标：按 providerId 加载内置 logo（res/drawable-nodpi/logo_<id>.png，
+    // 源图与前端 public/logos 一致）；找不到（自定义服务商）回退首字母。
+    private fun updateHeaderIcon(spec: AndroidAccountSessionSpec) {
+        val providerKey = spec.providerId.trim().lowercase()
+            .replace(Regex("[^a-z0-9_]"), "_")
+        val resId = if (providerKey.isEmpty()) {
+            0
+        } else {
+            resources.getIdentifier("logo_$providerKey", "drawable", packageName)
+        }
+        if (resId != 0) {
+            headerLogoView.setImageResource(resId)
+            // Hark 是深色单色 glyph，深色模式下染白才看得见（与前端 mono-dark 一致）
+            if (providerKey == "hark" && isDarkUi()) {
+                headerLogoView.setColorFilter(Color.WHITE)
+            } else {
+                headerLogoView.clearColorFilter()
+            }
+            headerLogoView.contentDescription = spec.providerName
+            headerLogoView.visibility = View.VISIBLE
+            headerIconView.visibility = View.GONE
+        } else {
+            headerLogoView.setImageDrawable(null)
+            headerLogoView.visibility = View.GONE
+            headerIconView.text = spec.providerName.trim().firstOrNull()?.toString() ?: "A"
+            headerIconView.visibility = View.VISIBLE
+        }
+    }
+
     @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
     fun bindSessionSpec(spec: AndroidAccountSessionSpec) {
         val hasMultiProfile = supportsMultiProfile()
@@ -1675,7 +1731,7 @@ class AccountWebActivity : AppCompatActivity() {
         closePopupBtn.text = AccountSessionLanguage.text("关闭认证", "Close")
         downloadOpenBtn.text = AccountSessionLanguage.text("打开", "Open")
         downloadDirBtn.text = AccountSessionLanguage.text("下载目录", "Downloads")
-        headerIconView.text = spec.providerName.trim().firstOrNull()?.toString() ?: "A"
+        updateHeaderIcon(spec)
         headerTitleView.text = spec.alias.ifBlank {
             AccountSessionLanguage.text("正在核验会话…", "Verifying session…")
         }
@@ -2165,7 +2221,7 @@ class AccountWebActivity : AppCompatActivity() {
             return
         }
         val wv = mainWebView ?: return
-        headerIconView.text = spec.providerName.trim().firstOrNull()?.toString() ?: "A"
+        updateHeaderIcon(spec)
         headerTitleView.text = spec.alias.ifBlank {
             AccountSessionLanguage.localizeTitle(title).substringAfter(" · ", title)
         }

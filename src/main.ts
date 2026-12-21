@@ -576,6 +576,7 @@ type ModalMode =
   | {
       kind: "settings";
       tab: SettingsTab;
+      appearanceOnly?: boolean;
       minimizeToTray: boolean;
       preventSleep: boolean;
       telemetryEnabled: boolean;
@@ -800,6 +801,21 @@ type ModalMode =
 
 const groupApprovalInputDrafts: Record<string, string> = {};
 const mediaObjectUrlCache = new Map<string, string>();
+/* 看图打开动画：记录缩略图位置做 FLIP 平滑放大，避免闪烁/跳变 */
+let imageViewerEnterPending = false;
+let imageViewerFromStyle = "";
+let imageViewerThumbSrc = "";
+async function decodeImageUrl(src: string, timeoutMs = 600): Promise<void> {
+  if (!src) return;
+  try {
+    const im = new Image();
+    im.src = src;
+    await Promise.race([
+      im.decode().catch(() => undefined),
+      new Promise((r) => window.setTimeout(r, timeoutMs)),
+    ]);
+  } catch { /* ignore */ }
+}
 const mediaLoadingPromises = new Map<string, Promise<CachedMediaPayload>>();
 const mediaImageDimensions = new Map<string, { width: number; height: number }>();
 const mediaVideoDimensions = new Map<string, { width: number; height: number }>();
@@ -2026,6 +2042,8 @@ const PROVIDER_LOGOS: Record<string, ProviderLogoSpec> = {
   xiaodou: { src: "/logos/xiaodou.png", fullBleed: true },
   dot: { src: "/logos/dot.png", fullBleed: false },
   gemini: { src: "/logos/gemini.svg", fullBleed: true },
+  instinct: { src: "/logos/instinct.svg", fullBleed: true },
+  grok: { src: "/logos/grok.svg", fullBleed: true },
 };
 
 const UNSUPPORTED_BUILTIN_PROVIDER_IDS = new Set(["grok", "instinct", "gemini"]);
@@ -6546,7 +6564,7 @@ function renderChatPlatformFilterBar(state: ManagerSnapshot, variant: "desktop" 
           return `<button class="wx-chat-filter-pill ${active ? "active" : ""} ${unsupported ? "is-unsupported" : ""}" data-chat-filter="${escapeHtml(p.id)}" role="tab" aria-selected="${active}" type="button" ${unsupported ? `disabled aria-disabled="true" title="${tHtml("暂未支持")}"` : ""}>${escapeHtml(p.label)}${dotHtml}</button>`;
         })
         .join("")}
-      <button id="chat-filter-config-btn" class="wx-chat-filter-config-btn" type="button" title="${tHtml("自定义显示与排序")}" aria-label="${tHtml("自定义显示与排序")}">${ICON_SETTINGS}</button>
+      ${variant === "desktop" ? `<button id="chat-filter-config-btn" class="wx-chat-filter-config-btn" type="button" title="${tHtml("自定义显示与排序")}" aria-label="${tHtml("自定义显示与排序")}">${ICON_SETTINGS}</button>` : ""}
     </div>
   `;
 }
@@ -11086,7 +11104,8 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     const mhWebCount = mhAccounts.length - mhLightweightCount;
     const isMobile = isMobilePlatform(state.platform);
     const supportsProxy = supportsAccountProxy(state.platform);
-    const settingsTabs: Array<{ id: SettingsTab; label: string }> = [
+    const appearanceOnly = Boolean(modal.appearanceOnly);
+    const settingsTabsAll: Array<{ id: SettingsTab; label: string }> = [
       { id: "general", label: t("常规") },
       { id: "appearance", label: t("外观") },
       { id: "automation", label: t("智能与保活") },
@@ -11095,7 +11114,10 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       ...(!isMobile ? [{ id: "integrations" as const, label: t("扩展与通道") }] : []),
       { id: "network" as const, label: t("网络与诊断") },
     ];
-    const requestedTab = modal.tab;
+    const settingsTabs = appearanceOnly
+      ? settingsTabsAll.filter((tb) => tb.id === "appearance")
+      : settingsTabsAll;
+    const requestedTab = appearanceOnly ? "appearance" : modal.tab;
     const activeTab: SettingsTab = settingsTabs.some((tb) => tb.id === requestedTab)
       ? requestedTab
       : "general";
@@ -11641,7 +11663,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       <div class="appearance-section">
         <div>
           <div class="appearance-title">${tHtml("背景图")}</div>
-          <div class="appearance-sub">${tHtml("全局背景，玻璃表面会透出图片；带轻遮罩保证文字可读")}</div>
+          <div class="appearance-sub">${tHtml("全局背景原样显示，玻璃表面会透出图片；模糊用下方滑杆调")}</div>
         </div>
         ${appearanceConfig.bgImageKind !== "none" && bgImageDataUrl ? `<div class="appearance-bg-preview" style="background-image:url('${bgImageDataUrl}')"></div>` : ""}
         <div class="notify-sound-row">
@@ -11843,10 +11865,10 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     if (!isMobile) {
       return `
         <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
-          <div class="modal-card settings-modal-card is-two-col">
+          <div class="modal-card settings-modal-card is-two-col${appearanceOnly ? " appearance-only" : ""}">
             <div class="settings-shell">
               <aside class="settings-nav-col" role="tablist" aria-label="${tHtml("设置分类")}">
-                <div class="settings-nav-title">${tHtml("设置")}</div>
+                <div class="settings-nav-title">${appearanceOnly ? tHtml("外观主题") : tHtml("设置")}</div>
                 ${settingsTabs
                   .map(
                     (tb) => `
@@ -11890,9 +11912,9 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
 
     return `
       <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
-        <div class="modal-card settings-modal-card">
+        <div class="modal-card settings-modal-card${appearanceOnly ? " appearance-only" : ""}">
           <div class="settings-mobile-head">
-            <div class="modal-title">${t("应用设置")}</div>
+            <div class="modal-title">${appearanceOnly ? t("外观主题") : t("应用设置")}</div>
             <button id="settings-close-x-btn" class="ghost-icon-btn modal-close-x" type="button" aria-label="${tHtml("关闭")}" title="${tHtml("关闭")}" ${saving ? "disabled" : ""}>${ICON_WIN_CLOSE}</button>
           </div>
           <div class="settings-tabs" role="tablist">
@@ -14444,7 +14466,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
   }
   if (modal.kind === "media-preview") {
     const mp = modal;
-    const readyUrl = mp.loadedBlobUrl || (mp.localPath ? mediaObjectUrlCache.get(mp.localPath) : "") || mp.url;
+    const readyUrl = mp.loadedBlobUrl || (mp.localPath ? mediaObjectUrlCache.get(mp.localPath) : "") || mp.url || imageViewerThumbSrc;
     const isPdf =
       (mp.mimeType || "").toLowerCase().includes("pdf") ||
       mp.name.toLowerCase().endsWith(".pdf");
@@ -14501,9 +14523,11 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
              <button class="image-viewer-nav next" data-image-viewer-nav="1" type="button" aria-label="${tHtml("下一张")}" ${galleryIdx >= gallery.items.length - 1 ? "disabled" : ""}>›</button>
              <div class="image-viewer-counter">${galleryIdx + 1} / ${gallery.items.length}</div>`
           : "";
+      const ivEnter = imageViewerEnterPending;
+      if (ivEnter) imageViewerEnterPending = false;
       return `
-      <div class="image-viewer" role="dialog" aria-modal="true">
-        <img id="image-viewer-img" class="image-viewer-img" src="${escapeHtml(readyUrl)}" alt="${escapeHtml(mp.name)}" draggable="false" />
+      <div class="image-viewer${ivEnter ? " iv-enter" : ""}" role="dialog" aria-modal="true">
+        <img id="image-viewer-img" class="image-viewer-img${ivEnter ? " iv-enter" : ""}" ${ivEnter && imageViewerFromStyle ? `style="${imageViewerFromStyle}"` : ""} src="${escapeHtml(readyUrl)}" alt="${escapeHtml(mp.name)}" draggable="false" decoding="sync" />
         <button id="modal-cancel-btn" class="image-viewer-close" type="button" aria-label="${tHtml("关闭")}">×</button>
         ${galleryNavHtml}
         ${saveBtn}
@@ -15105,16 +15129,15 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
       <div class="mobile-im-title" aria-hidden="true"></div>
       <div class="mobile-im-header-actions">
         <button id="mobile-chat-sort-toggle-btn" class="ghost-icon-btn mobile-sort-btn ${desktopChatSortMode === "recent" ? "active" : ""}" data-chat-sort-toggle="1" type="button" title="${desktopChatSortMode === "recent" ? tHtml("当前：新消息置前（点击切回固定顺序）") : tHtml("当前：固定顺序，可拖动排序（点击切为新消息置前）")}" aria-label="${tHtml("消息列表排序")}">${ICON_SORT}<span>${desktopChatSortMode === "recent" ? tHtml("最近") : tHtml("固定")}</span></button>
-        <button id="mobile-quick-menu-btn" class="ghost-icon-btn mobile-plus-btn" type="button" title="${tHtml("快捷菜单")}" aria-label="${tHtml("快捷菜单")}">${ICON_PLUS}</button>
+        <button id="chat-filter-config-btn" class="ghost-icon-btn mobile-plus-btn" type="button" title="${tHtml("自定义显示与排序")}" aria-label="${tHtml("自定义显示与排序")}">${ICON_SETTINGS}</button>
       </div>
-      ${renderMobileQuickMenu(state)}
     </div>
-    ${renderChatPlatformFilterBar(state, "mobile")}
     <div class="mobile-search-bar wx-mob-search-bar">
       <span class="mobile-search-icon">${ICON_SEARCH}</span>
       <input id="mobile-messages-search" class="mobile-search-input" type="search" placeholder="${tHtml("搜索对话、账号或群聊")}" value="${escapeHtml(mobileMessagesQuery)}" />
       ${mobileMessagesQuery ? `<button id="mobile-messages-search-clear" class="mini-link-btn" type="button">${tHtml("清空")}</button>` : ""}
     </div>
+    ${renderChatPlatformFilterBar(state, "mobile")}
     ${renderSponsorBannerStrip("mobile")}
     ${conflictsHtml}
     <div class="mobile-im-scroll">${bodyHtml}</div>
@@ -19466,6 +19489,23 @@ function bindGroupMessageRegionEvents(
         pdfPageCount: cachedPdf?.pageCount ?? null,
         error: null as string | null,
       };
+      if (mediaKind === "image") {
+        const thumbImg = btn.querySelector<HTMLImageElement>("img");
+        imageViewerThumbSrc = thumbImg?.currentSrc || thumbImg?.src || "";
+        const rect = (thumbImg ?? btn).getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          const vw = window.innerWidth, vh = window.innerHeight;
+          const aspect = rect.width / rect.height;
+          const finalW = Math.min(vw, vh * aspect);
+          const scale = Math.max(0.05, Math.min(1, rect.width / Math.max(1, finalW)));
+          const dx = rect.left + rect.width / 2 - vw / 2;
+          const dy = rect.top + rect.height / 2 - vh / 2;
+          imageViewerFromStyle = `--iv-dx:${dx.toFixed(1)}px;--iv-dy:${dy.toFixed(1)}px;--iv-scale:${scale.toFixed(3)}`;
+        } else imageViewerFromStyle = "";
+        imageViewerEnterPending = true;
+        /* 预加载并解码原图再打开，避免打开后闪白/尺寸跳变 */
+        await decodeImageUrl(previewModal.loadedBlobUrl || url || imageViewerThumbSrc);
+      }
       await setModal(previewModal);
       if (localPath) {
         try {
@@ -19488,6 +19528,7 @@ function bindGroupMessageRegionEvents(
               previewModal.loadedText = payload.textContent ?? previewModal.textPreview ?? null;
               previewModal.loadedBlobUrl = blobUrl;
               if (!previewModal.mimeType) previewModal.mimeType = payload.mimeType;
+              await decodeImageUrl(blobUrl);
               render();
             }
           }
@@ -20256,52 +20297,82 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     });
   });
 
-  // 消息列表左右滑动切换分组（方向锁定，避免与纵向滚动冲突）
+  // 消息列表左右滑动切换分组（方向锁定 + 跟随位移/透明度渐变 + 平滑吸附）
   (() => {
     const scrollEl = document.querySelector<HTMLElement>(".mobile-im-scroll");
     if (!scrollEl || !snapshot) return;
     let sx = 0, sy = 0, locked: "x" | "y" | null = null, tracking = false;
+    let lastX = 0, lastT = 0, velocity = 0, raf = 0, pendingDx: number | null = null;
+    const listEl = () => scrollEl.querySelector<HTMLElement>(".im-chat-list");
+    const applyFollow = (dx: number) => {
+      const list = listEl(); if (!list) return;
+      const w = scrollEl.clientWidth || 360;
+      const progress = Math.min(1, Math.abs(dx) / (w * 0.55));
+      list.style.transition = "none";
+      list.style.willChange = "transform, opacity";
+      list.style.transform = `translateX(${dx}px)`;
+      list.style.opacity = String(1 - progress * 0.55);
+    };
+    const settle = (list: HTMLElement | null, fromX: number, fromOpacity: number) => {
+      if (!list) return;
+      list.style.transition = "none";
+      list.style.transform = `translateX(${fromX}px)`;
+      list.style.opacity = String(fromOpacity);
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        list.style.transition = "transform 0.34s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.34s ease";
+        list.style.transform = ""; list.style.opacity = "";
+        setTimeout(() => { list.style.willChange = ""; list.style.transition = ""; }, 360);
+      }));
+    };
     scrollEl.addEventListener("touchstart", (ev) => {
       if (ev.touches.length !== 1) { tracking = false; return; }
-      sx = ev.touches[0].clientX; sy = ev.touches[0].clientY;
+      sx = lastX = ev.touches[0].clientX; sy = ev.touches[0].clientY;
+      lastT = performance.now(); velocity = 0;
       locked = null; tracking = true;
     }, { passive: true });
     scrollEl.addEventListener("touchmove", (ev) => {
       if (!tracking || ev.touches.length !== 1) return;
-      const dx = ev.touches[0].clientX - sx;
-      const dy = ev.touches[0].clientY - sy;
-      if (!locked && Math.hypot(dx, dy) > 14) locked = Math.abs(dx) > Math.abs(dy) * 1.4 ? "x" : "y";
+      const x = ev.touches[0].clientX;
+      const dx = x - sx, dy = ev.touches[0].clientY - sy;
+      const now = performance.now();
+      if (now > lastT) velocity = (x - lastX) / (now - lastT);
+      lastX = x; lastT = now;
+      if (!locked && Math.hypot(dx, dy) > 10) locked = Math.abs(dx) > Math.abs(dy) * 1.3 ? "x" : "y";
       if (locked === "x") {
         ev.preventDefault();
-        const list = scrollEl.querySelector<HTMLElement>(".im-chat-list");
-        if (list) list.style.transform = `translateX(${dx * 0.35}px)`;
+        pendingDx = dx;
+        if (!raf) raf = requestAnimationFrame(() => { raf = 0; if (pendingDx !== null) applyFollow(pendingDx); });
       }
     }, { passive: false });
-    scrollEl.addEventListener("touchend", (ev) => {
+    const finish = (ev: TouchEvent) => {
       if (!tracking) return;
       tracking = false;
-      const list = scrollEl.querySelector<HTMLElement>(".im-chat-list");
-      if (list) { list.style.transition = "transform 0.22s ease"; list.style.transform = ""; }
-      if (locked !== "x" || !snapshot) return;
+      if (raf) { cancelAnimationFrame(raf); raf = 0; }
+      const list = listEl();
+      if (locked !== "x" || !snapshot) { settle(list, 0, 1); return; }
       const dx = ev.changedTouches[0].clientX - sx;
-      if (Math.abs(dx) < 56) return;
       const pills = buildChatPlatformFilterPills(snapshot).filter((pl) => !isUnsupportedProviderId(pl.id, snapshot!));
       const cur = resolveEffectiveChatFilter(pills);
       const idx = pills.findIndex((pl) => pl.id === cur);
-      const nextIdx = dx < 0 ? idx + 1 : idx - 1;
-      if (idx < 0 || nextIdx < 0 || nextIdx >= pills.length) return;
-      setChatPlatformFilter(pills[nextIdx].id);
-      rerenderPreservingScroll();
-      const nl = document.querySelector<HTMLElement>(".mobile-im-scroll .im-chat-list");
-      if (nl) {
-        nl.style.transform = `translateX(${dx < 0 ? 36 : -36}px)`;
-        nl.style.opacity = "0.4";
-        requestAnimationFrame(() => {
-          nl.style.transition = "transform 0.24s ease, opacity 0.24s ease";
-          nl.style.transform = ""; nl.style.opacity = "";
-        });
+      const dir = dx < 0 ? 1 : -1;
+      const nextIdx = idx + dir;
+      const shouldSwitch = (Math.abs(dx) > 56 || Math.abs(velocity) > 0.45) && idx >= 0 && nextIdx >= 0 && nextIdx < pills.length;
+      if (!shouldSwitch) { settle(list, dx, Math.max(0.45, 1 - Math.abs(dx) / 400)); return; }
+      // 先渐隐滑出，再切换分组，新内容从对侧渐入吸附
+      if (list) {
+        list.style.transition = "transform 0.18s ease-in, opacity 0.18s ease-in";
+        list.style.transform = `translateX(${dx + dir * -70}px)`;
+        list.style.opacity = "0";
       }
-    }, { passive: true });
+      setTimeout(() => {
+        setChatPlatformFilter(pills[nextIdx].id);
+        rerenderPreservingScroll();
+        const nl = document.querySelector<HTMLElement>(".mobile-im-scroll .im-chat-list");
+        settle(nl, dir * 56, 0);
+      }, 180);
+    };
+    scrollEl.addEventListener("touchend", finish, { passive: true });
+    scrollEl.addEventListener("touchcancel", finish, { passive: true });
   })();
 
   document.querySelector("#mobile-quick-menu-btn")?.addEventListener("click", (ev) => {
@@ -20562,6 +20633,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
 
   document.querySelectorAll<HTMLElement>("[data-chat-filter]").forEach((btn) => {
     btn.addEventListener("click", () => {
+      if (Date.now() < suppressMobileRowClickUntilMs) return;
       const next = btn.dataset.chatFilter;
       if (!next || isUnsupportedProviderId(next, snapshot)) return;
       const isDesktop = Boolean(snapshot && !isMobilePlatform(snapshot.platform));
@@ -20687,6 +20759,100 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       orderDraft,
       hiddenDraft,
     });
+  });
+
+  // 分组长按拖动排序（移动端，流动让位，顺序持久化；「全部」固定首位不可拖）
+  document.querySelectorAll<HTMLElement>(".wx-chat-filter-bar.is-mobile .wx-chat-filter-pill").forEach((pill) => {
+    const pid = pill.dataset.chatFilter;
+    if (!pid || pid === "all") return;
+    let timer: number | null = null;
+    let active = false;
+    let cancelled = false;
+    let startX = 0;
+    let grabOffsetX = 0;
+    let translateX = 0;
+    const bar = pill.closest<HTMLElement>(".wx-chat-filter-bar");
+    const clearTimer = () => { if (timer !== null) { window.clearTimeout(timer); timer = null; } };
+    const siblings = () =>
+      bar ? Array.from(bar.querySelectorAll<HTMLElement>(".wx-chat-filter-pill")).filter((el) => el.dataset.chatFilter !== "all") : [];
+    const finish = (commit: boolean) => {
+      clearTimer();
+      if (!active || !bar) { active = false; return; }
+      active = false;
+      pill.style.transition = "transform 0.22s cubic-bezier(0.2,0.9,0.25,1.1)";
+      pill.style.transform = "";
+      pill.classList.remove("pill-dragging");
+      bar.classList.remove("pill-drag-active");
+      suppressMobileRowClickUntilMs = Date.now() + 400;
+      if (commit) {
+        const visibleIds = siblings().map((el) => el.dataset.chatFilter || "").filter(Boolean);
+        const rest = chatFilterPrefs.order.filter((id) => !visibleIds.includes(id));
+        saveChatFilterPrefs({ order: [...visibleIds, ...rest], hidden: chatFilterPrefs.hidden });
+        rerenderPreservingScroll();
+      }
+    };
+    pill.addEventListener("pointerdown", (ev) => {
+      if (ev.pointerType === "mouse" && ev.button !== 0) return;
+      cancelled = false;
+      startX = ev.clientX;
+      clearTimer();
+      timer = window.setTimeout(() => {
+        timer = null;
+        if (cancelled || !bar) return;
+        active = true;
+        grabOffsetX = startX - pill.getBoundingClientRect().left;
+        translateX = 0;
+        pill.classList.add("pill-dragging");
+        bar.classList.add("pill-drag-active");
+        try { pill.setPointerCapture(ev.pointerId); } catch {}
+        try { navigator.vibrate?.(15); } catch {}
+      }, 350);
+    });
+    pill.addEventListener("pointermove", (ev) => {
+      if (!active) {
+        if (Math.abs(ev.clientX - startX) > 8) { cancelled = true; clearTimer(); }
+        return;
+      }
+      if (!bar) return;
+      ev.preventDefault();
+      const sibs = siblings();
+      const dragIdx = sibs.indexOf(pill);
+      if (dragIdx === -1) return;
+      const x = ev.clientX;
+      const naturalLeft = pill.getBoundingClientRect().left - translateX;
+      translateX = x - grabOffsetX - naturalLeft;
+      pill.style.transition = "none";
+      pill.style.transform = `translateX(${translateX}px) scale(1.06)`;
+      for (let i = 0; i < sibs.length; i++) {
+        const sib = sibs[i];
+        if (sib === pill) continue;
+        const rect = sib.getBoundingClientRect();
+        const mid = rect.left + rect.width / 2;
+        const shouldMove = (i < dragIdx && x < mid) || (i > dragIdx && x > mid);
+        if (!shouldMove) continue;
+        const beforeLefts = new Map<HTMLElement, number>();
+        sibs.forEach((el) => { if (el !== pill) beforeLefts.set(el, el.getBoundingClientRect().left); });
+        if (i < dragIdx) bar.insertBefore(pill, sib);
+        else bar.insertBefore(pill, sib.nextElementSibling);
+        beforeLefts.forEach((left, el) => {
+          const delta = left - el.getBoundingClientRect().left;
+          if (!delta) return;
+          el.style.transition = "none";
+          el.style.transform = `translateX(${delta}px)`;
+          requestAnimationFrame(() => {
+            el.style.transition = "transform 0.26s cubic-bezier(0.2,0.9,0.25,1.05)";
+            el.style.transform = "";
+          });
+        });
+        const newNaturalLeft = pill.getBoundingClientRect().left - translateX;
+        translateX = x - grabOffsetX - newNaturalLeft;
+        pill.style.transform = `translateX(${translateX}px) scale(1.06)`;
+        break;
+      }
+    });
+    pill.addEventListener("pointerup", () => finish(true));
+    pill.addEventListener("pointercancel", () => { cancelled = true; finish(false); });
+    pill.addEventListener("contextmenu", (ev) => ev.preventDefault());
   });
 
   document.querySelectorAll<HTMLInputElement>("[data-filter-toggle-id]").forEach((cb) => {
@@ -22161,6 +22327,23 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         pdfPageCount: cachedPdf?.pageCount ?? null,
         error: null as string | null,
       };
+      if (mediaKind === "image") {
+        const thumbImg = btn.querySelector<HTMLImageElement>("img");
+        imageViewerThumbSrc = thumbImg?.currentSrc || thumbImg?.src || "";
+        const rect = (thumbImg ?? btn).getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          const vw = window.innerWidth, vh = window.innerHeight;
+          const aspect = rect.width / rect.height;
+          const finalW = Math.min(vw, vh * aspect);
+          const scale = Math.max(0.05, Math.min(1, rect.width / Math.max(1, finalW)));
+          const dx = rect.left + rect.width / 2 - vw / 2;
+          const dy = rect.top + rect.height / 2 - vh / 2;
+          imageViewerFromStyle = `--iv-dx:${dx.toFixed(1)}px;--iv-dy:${dy.toFixed(1)}px;--iv-scale:${scale.toFixed(3)}`;
+        } else imageViewerFromStyle = "";
+        imageViewerEnterPending = true;
+        /* 预加载并解码原图再打开，避免打开后闪白/尺寸跳变 */
+        await decodeImageUrl(previewModal.loadedBlobUrl || url || imageViewerThumbSrc);
+      }
       await setModal(previewModal);
       if (localPath) {
         try {
@@ -22183,6 +22366,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
               previewModal.loadedText = payload.textContent ?? previewModal.textPreview ?? null;
               previewModal.loadedBlobUrl = blobUrl;
               if (!previewModal.mimeType) previewModal.mimeType = payload.mimeType;
+              await decodeImageUrl(blobUrl);
               render();
             }
           }
@@ -23545,12 +23729,13 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     void submitGroupMessage();
   });
 
-  const openSettingsModal = async (initialTab: SettingsTab = "general") => {
+  const openSettingsModal = async (initialTab: SettingsTab = "general", appearanceOnly = false) => {
     if (modal.kind !== "none") return;
     const bridgeCfg = state.settings.browserBridge;
     const openingModal: ModalMode = {
       kind: "settings",
       tab: initialTab,
+      appearanceOnly,
       minimizeToTray: state.settings.minimizeToTray,
       preventSleep: Boolean(state.settings.preventSleep),
       telemetryEnabled: state.settings.telemetryEnabled ?? true,
@@ -23641,7 +23826,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     void openSettingsModal();
   });
   document.querySelector("#theme-toggle-btn")?.addEventListener("click", () => {
-    void openSettingsModal("appearance");
+    void openSettingsModal("appearance", true);
   });
   document.querySelectorAll<HTMLElement>("[data-open-im-settings]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -31028,7 +31213,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         syncDesktopOverlayActive();
         await callCommand("select_group_chat", { groupId: payload });
       } else if (act === "open-appearance") {
-        await openSettingsModal("appearance");
+        await openSettingsModal("appearance", true);
       } else if (act === "cycle-theme") {
         cycleThemeMode();
       } else if (act === "open-community") {
