@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   android:
@@ -55,3 +55,19 @@ jobs:
         with:
           name: account-manager-glass-debug-apk
           path: ${{ runner.temp }}/account-manager-glass-debug.apk
+      - name: Publish release for in-app update
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          tag="v$version"
+          apk="$RUNNER_TEMP/account-manager-$version-android.apk"
+          cp "$RUNNER_TEMP/account-manager-glass-debug.apk" "$apk"
+          sha=$(sha256sum "$apk" | cut -d' ' -f1)
+          size=$(stat -c%s "$apk")
+          url="https://github.com/${{ github.repository }}/releases/download/$tag/account-manager-$version-android.apk"
+          cat > "$RUNNER_TEMP/latest.json" <<JSON
+          {"version":"$version","notes":"叠号玻璃版 $version","platforms":{"android":{"url":"$url","sha256":"$sha","filename":"account-manager-$version-android.apk","size":$size}}}
+          JSON
+          gh release delete "$tag" --yes --cleanup-tag || true
+          gh release create "$tag" "$apk" "$RUNNER_TEMP/latest.json" --title "叠号玻璃版 $version" --notes "自动构建发布，App 内检查更新走此版本。"
