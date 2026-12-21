@@ -2493,6 +2493,7 @@ mod tests {
         provider_id: ProviderId::muse(),
         uuid: "11111111-1111-4111-8111-111111111111".to_string(),
         alias: "work@example.com".to_string(),
+        login_email: None,
         created_at_ms: 1700000000000,
         auto_alias: false,
         proxy_url: None,

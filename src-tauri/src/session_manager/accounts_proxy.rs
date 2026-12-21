@@ -206,10 +206,16 @@ impl SessionManager {
         }
       }
 
+      let login_email = if alias.contains('@') {
+        Some(alias.clone())
+      } else {
+        None
+      };
       let new_record = AccountRecord {
         provider_id: provider_id.clone(),
         uuid: uuid.clone(),
         alias,
+        login_email,
         created_at_ms: now_ms(),
         auto_alias,
         proxy_url,
@@ -720,6 +726,12 @@ impl SessionManager {
       .ok_or_else(|| "未找到匹配的账号记录".to_string())?;
     let mut updated = locked.store.accounts[index].clone();
     if !alias.is_empty() {
+      if updated.login_email.is_none() && updated.alias.contains('@') {
+        updated.login_email = Some(updated.alias.clone());
+      }
+      if alias.contains('@') {
+        updated.login_email = Some(alias.to_string());
+      }
       updated.alias = alias.to_string();
       updated.auto_alias = false;
     }

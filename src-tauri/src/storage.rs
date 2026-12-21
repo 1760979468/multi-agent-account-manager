@@ -952,6 +952,8 @@ pub struct AccountRecord {
   pub provider_id: ProviderId,
   pub uuid: String,
   pub alias: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub login_email: Option<String>,
   pub created_at_ms: u64,
   #[serde(default)]
   pub auto_alias: bool,
@@ -2165,6 +2167,11 @@ fn migrate_from_value(root: impl std::borrow::Borrow<Value>) -> Result<(Accounts
         provider_id,
         uuid,
         alias,
+        login_email: item_obj
+          .get("loginEmail")
+          .or_else(|| item_obj.get("login_email"))
+          .and_then(|v| v.as_str())
+          .map(|v| v.to_string()),
         created_at_ms,
         auto_alias,
         proxy_url,

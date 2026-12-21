@@ -367,6 +367,8 @@ export interface AppearanceConfig {
   glassOpacity: number;
   /** 圆角缩放 0.5-1.5，默认 1 */
   cornerScale: number;
+  /** 折射强度 0-200，默认 158（SVG 透镜位移，底栏/胶囊边缘弯折） */
+  glassRefraction: number;
 }
 
 export interface AiReplyNotificationPayload {
@@ -443,6 +445,7 @@ export interface AccountRecord {
   providerId: ProviderId;
   uuid: string;
   alias: string;
+  loginEmail?: string | null;
   createdAtMs: number;
   autoAlias: boolean;
   proxyUrl: string | null;

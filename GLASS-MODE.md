@@ -42,3 +42,12 @@
 - 前端：`npm ci` + `npm run build`（tsc && vite build）通过。
 - Android APK：工具链已补装到 ~/workspace/dev/（Rust stable + aarch64-linux-android target、Go 1.25.5、NDK 28.2.13676358、SDK platform/build-tools 36）；`tauri android init` 成功，Rust 主 crate debug 编译完成（352+ 依赖，.so 已生成并链入 jniLibs）。
   最后卡在 Gradle 打包：本机沙箱会终止 Gradle fork 的 daemon JVM（Gradle 9.6.1 与本地 8.9 空项目均复现 `Could not dispatch a message to the daemon`，daemon 日志显示收到终止信号），APK 未能组装。换正常开发机/CI 执行 `npm run tauri -- android build --debug --apk --target aarch64` 即可出包（仓库 release.yml 即此流程）。
+
+## 第二批（本地已改，未推送/未构建，等用户攒齐意见）
+
+2026-12-21 用户真机反馈后攒的修改，用户明确说先不要着急构建：
+
+- 移动端真透明补全：`.mobile-bottom-nav` 与移动端卡片（me-section/me-profile-card/qq-section/account-row/composer-input-box/mobile-quick-menu/wx-mob-chat-header）套玻璃材质，覆盖原实色混合。
+- 折射强度：新增设置滑杆 0–200，默认 158，存 `glassRefraction`；运行时生成位移图（中心中性、边缘偏转）+ SVG `feDisplacementMap` 透镜滤镜 `#maam-glass-lens`，挂在移动端底栏、标签栏、胶囊分段按钮的 backdrop-filter 上（`@supports` 守卫，不支持时退回普通模糊）。折射为 0 时关闭。
+- 独立包名与原版共存：`identifier` 改为 `com.suhan.accountmanager.glass`，`productName` 改为「叠号玻璃版」；CI 的 `tauri android init` 会据此生成 applicationId。插件 FileProvider authority 用 `${applicationId}` 占位，不与原版冲突；Kotlin 包名保持原样不影响共存。数据与原版互不干扰，需重新登录账号。
+- 验证：`npx tsc --noEmit` 通过。未推送（推送会触发自动构建）、未构建 APK。

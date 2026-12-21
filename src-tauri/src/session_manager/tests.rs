@@ -6,6 +6,7 @@
       provider_id,
       uuid: uuid.to_string(),
       alias: alias.to_string(),
+      login_email: None,
       created_at_ms: 1,
       auto_alias: false,
       proxy_url: None,

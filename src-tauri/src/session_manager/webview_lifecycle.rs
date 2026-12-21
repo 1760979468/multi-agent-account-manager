@@ -5271,6 +5271,15 @@ impl SessionManager {
     }
     let should_push_auth = became_authenticated && !suppressed_by_recent_sync;
 
+    if let Some(raw_id) = identity_opt.as_deref() {
+      let cleaned = raw_id.trim();
+      if cleaned.contains('@') && cleaned.len() <= 80
+        && target.login_email.as_deref() != Some(cleaned)
+      {
+        target.login_email = Some(cleaned.to_string());
+        changed = true;
+      }
+    }
     if target.auto_alias {
       if let Some(raw_id) = identity_opt {
         let cleaned = raw_id.trim();

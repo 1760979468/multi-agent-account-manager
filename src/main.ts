@@ -972,7 +972,7 @@ function computeMediaImgDisplaySize(
   if (!naturalWidth || !naturalHeight || naturalWidth <= 0 || naturalHeight <= 0) {
     return { width: 260, height: 180 };
   }
-  const scale = Math.min(260 / naturalWidth, 220 / naturalHeight, 1);
+  const scale = Math.min(320 / naturalWidth, 380 / naturalHeight, 1);
   return {
     width: Math.max(1, Math.round(naturalWidth * scale)),
     height: Math.max(1, Math.round(naturalHeight * scale)),
@@ -1424,7 +1424,7 @@ function utf8ToBase64(text: string): string {
 function autoResizeComposerTextarea(el: HTMLTextAreaElement | null): void {
   if (!el) return;
   el.style.height = "auto";
-  const next = Math.min(Math.max(el.scrollHeight, 36), 132);
+  const next = Math.min(Math.max(el.scrollHeight, 36), 168);
   el.style.height = `${next}px`;
 }
 
@@ -2137,8 +2137,6 @@ const ICON_PANEL_RIGHT_OPEN = `<svg width="15" height="15" viewBox="0 0 24 24" f
 const ICON_PANEL_RIGHT_CLOSE = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><line x1="15" y1="3" x2="15" y2="21"/><polyline points="10 9 13 12 10 15"/></svg>`;
 const ICON_CHEVRON_DOWN = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>`;
 const ICON_CHEVRON_RIGHT = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>`;
-const ICON_COMMUNITY = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3z"/><path d="M20 14v7h-6"/></svg>`;
-const ICON_SPONSOR = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-7-4.5-9.2-8.5C1 9.1 2.7 5 6.5 5c2.2 0 4 1.2 5.5 3 1.5-1.8 3.3-3 5.5-3C21.3 5 23 9.1 21.2 12.5 19 16.5 12 21 12 21z"/></svg>`;
 const ICON_WIN_MIN = `<svg width="10" height="10" viewBox="0 0 12 12" stroke="currentColor" stroke-width="1.4"><line x1="2" y1="6" x2="10" y2="6"/></svg>`;
 const ICON_WIN_MAX = `<svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.2"><rect x="2.5" y="2.5" width="7" height="7" rx="0.8"/></svg>`;
 const ICON_WIN_CLOSE = `<svg width="10" height="10" viewBox="0 0 12 12" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><line x1="2.5" y1="2.5" x2="9.5" y2="9.5"/><line x1="9.5" y1="2.5" x2="2.5" y2="9.5"/></svg>`;
@@ -2446,6 +2444,7 @@ const DEFAULT_APPEARANCE: AppearanceConfig = {
   glassHi: 28,
   glassOpacity: 4,
   cornerScale: 1,
+  glassRefraction: 158,
 };
 
 function loadAppearanceConfig(): AppearanceConfig {
@@ -2476,6 +2475,7 @@ function loadAppearanceConfig(): AppearanceConfig {
       glassHi: clampNum(parsed.glassHi, 0, 100, DEFAULT_APPEARANCE.glassHi),
       glassOpacity: clampNum(parsed.glassOpacity, 0, 60, DEFAULT_APPEARANCE.glassOpacity),
       cornerScale: clampNum(parsed.cornerScale, 0.5, 1.5, DEFAULT_APPEARANCE.cornerScale),
+      glassRefraction: clampNum(parsed.glassRefraction, 0, 200, DEFAULT_APPEARANCE.glassRefraction),
     };
   } catch {
     return { ...DEFAULT_APPEARANCE };
@@ -2502,6 +2502,45 @@ function hexToRgba(hex: string, alpha: number): string {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
+let glassLensMapUrl = "";
+function ensureGlassLensFilter(): void {
+  if (document.getElementById("maam-glass-lens")) return;
+  // 生成位移图：中心中性灰（不位移），越靠边缘 R/G 通道越偏，模拟透镜边缘弯折
+  if (!glassLensMapUrl) {
+    const size = 256;
+    const canvas = document.createElement("canvas");
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext("2d");
+    if (ctx) {
+      const img = ctx.createImageData(size, size);
+      for (let y = 0; y < size; y++) {
+        for (let x = 0; x < size; x++) {
+          const nx = (x / (size - 1)) * 2 - 1;
+          const ny = (y / (size - 1)) * 2 - 1;
+          const edge = Math.max(Math.abs(nx), Math.abs(ny));
+          const t = Math.max(0, Math.min(1, (edge - 0.55) / 0.45));
+          const f = t * t * (3 - 2 * t);
+          const len = Math.hypot(nx, ny) || 1;
+          const i = (y * size + x) * 4;
+          img.data[i] = Math.round(128 + (nx / len) * f * 127);
+          img.data[i + 1] = Math.round(128 + (ny / len) * f * 127);
+          img.data[i + 2] = 128;
+          img.data[i + 3] = 255;
+        }
+      }
+      ctx.putImageData(img, 0, 0);
+      glassLensMapUrl = canvas.toDataURL("image/png");
+    }
+  }
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("aria-hidden", "true");
+  svg.style.cssText = "position:absolute;width:0;height:0;overflow:hidden;pointer-events:none;";
+  svg.innerHTML = `<defs><filter id="maam-glass-lens" x="-20%" y="-20%" width="140%" height="140%" color-interpolation-filters="sRGB"><feImage href="${glassLensMapUrl}" preserveAspectRatio="none" x="0%" y="0%" width="100%" height="100%" result="map"/><feDisplacementMap id="maam-glass-lens-disp" in="SourceGraphic" in2="map" scale="-158" xChannelSelector="R" yChannelSelector="G"/></filter></defs>`;
+  document.body.appendChild(svg);
+}
+
 function applyAppearance(): void {
   const rootEl = document.documentElement;
   rootEl.style.setProperty("--primary", appearanceConfig.accent);
@@ -2517,6 +2556,15 @@ function applyAppearance(): void {
   );
   rootEl.style.setProperty("--glass-opacity", `${appearanceConfig.glassOpacity}%`);
   rootEl.style.setProperty("--corner-scale", String(appearanceConfig.cornerScale));
+  rootEl.style.setProperty("--glass-refraction", String(appearanceConfig.glassRefraction));
+  if (appearanceConfig.glassMode && appearanceConfig.glassRefraction > 0 && document.body) {
+    ensureGlassLensFilter();
+    document
+      .getElementById("maam-glass-lens-disp")
+      ?.setAttribute("scale", String(-appearanceConfig.glassRefraction));
+  }
+  rootEl.dataset.glassRefraction =
+    appearanceConfig.glassMode && appearanceConfig.glassRefraction > 0 ? "true" : "false";
   rootEl.dataset.density = appearanceConfig.density;
   rootEl.dataset.reduceMotion = appearanceConfig.reduceMotion ? "true" : "false";
   rootEl.dataset.perfMode = appearanceConfig.performanceMode ? "true" : "false";
@@ -2538,6 +2586,10 @@ function updateAppearanceConfig(patch: Partial<AppearanceConfig>, rerender = tru
     cornerScale: Math.max(
       0.5,
       Math.min(1.5, Number(patch.cornerScale ?? appearanceConfig.cornerScale))
+    ),
+    glassRefraction: Math.max(
+      0,
+      Math.min(200, Number(patch.glassRefraction ?? appearanceConfig.glassRefraction))
     ),
   };
   try {
@@ -3798,6 +3850,7 @@ function modalOverlayClass(): string {
   return shouldAnimateModal ? "inline-modal animate-in" : "inline-modal";
 }
 const groupDrafts: Record<string, string> = {};
+let groupPlusPanelOpen = false;
 const groupReplyToMsgId: Record<string, string | null> = {};
 const groupAttachedFiles: Record<string, DirectDraftAttachment[]> = {};
 const groupTargets: Record<string, AccountKey[]> = {};
@@ -5228,7 +5281,7 @@ function getSponsorsEntryDisplay(): { text: string; badge: string } | null {
   return { text, badge };
 }
 
-function getWelfareEntryDisplay(): { text: string; badge: string; badgeKind: "live" | "win" | "accent" | "" } | null {
+export function getWelfareEntryDisplay(): { text: string; badge: string; badgeKind: "live" | "win" | "accent" | "" } | null {
   const hasRound = hasActiveLotteryRound();
   const unclaimed = getUnclaimedWinsCount();
   if (!hasRound && unclaimed <= 0) return null;
@@ -5441,91 +5494,11 @@ function renderSponsorsTopbarChip(): string {
 }
 
 function renderWelfareTopbarChip(): string {
-  const entry = getWelfareEntryDisplay();
-  if (!entry) return "";
-  const badgeHtml = entry.badge
-    ? `<span class="welfare-entry-badge ${entry.badgeKind}">${escapeHtml(entry.badge)}</span>`
-    : "";
-  return `<button id="topbar-welfare-btn" class="lg-topbar-chip welfare-chip ${modal.kind === "welfare" ? "active" : ""}" title="${escapeHtml(entry.text)}" type="button"><span>${escapeHtml(entry.text)}</span>${badgeHtml}</button>`;
+  return ""; // 福利活动入口已移除
 }
 
 function renderMobileWelfareEntry(): string {
-  const spEntry = getSponsorsEntryDisplay();
-  const wfEntry = getWelfareEntryDisplay();
-  const loggedIn = Boolean(snapshot?.cloudAccount?.loggedIn);
-  const myWins = getMyWinsList();
-  const unclaimed = getUnclaimedWinsCount();
-  if (!spEntry && !wfEntry && !loggedIn) return "";
-
-  const sections: string[] = [];
-
-  if (spEntry) {
-    const spBadgeHtml = spEntry.badge
-      ? `<span class="welfare-entry-badge accent">${escapeHtml(spEntry.badge)}</span>`
-      : "";
-    sections.push(`
-      <div class="me-section-title">${tHtml("赞助商")}</div>
-      <div class="me-section">
-        <button id="mobile-sponsors-btn" class="me-cell" type="button">
-          <span class="me-cell-icon">★</span>
-          <span class="me-cell-main">
-            <span class="me-cell-label">${escapeHtml(spEntry.text)}</span>
-            <span class="me-cell-sub">${tHtml("第三方赞助展示，与叠号无从属或担保关系")}</span>
-          </span>
-          ${spBadgeHtml}
-          <span class="me-cell-arrow">›</span>
-        </button>
-      </div>
-    `);
-  }
-
-  const welfareCells: string[] = [];
-  if (wfEntry) {
-    const sub =
-      unclaimed > 0
-        ? t("你有 {0} 份奖品待领取查看", unclaimed)
-        : t("免费报名参与，服务端随机开奖");
-    const badgeHtml = wfEntry.badge
-      ? `<span class="welfare-entry-badge ${wfEntry.badgeKind}">${escapeHtml(wfEntry.badge)}</span>`
-      : "";
-    welfareCells.push(`
-      <button id="mobile-welfare-btn" class="me-cell" type="button">
-        <span class="me-cell-icon">🎁</span>
-        <span class="me-cell-main">
-          <span class="me-cell-label">${escapeHtml(wfEntry.text)}</span>
-          <span class="me-cell-sub">${escapeHtml(sub)}</span>
-        </span>
-        ${badgeHtml}
-        <span class="me-cell-arrow">›</span>
-      </button>
-    `);
-  }
-  if (loggedIn && (!wfEntry || wfEntry.text !== t("我的奖品"))) {
-    const winsBadge =
-      unclaimed > 0
-        ? `<span class="welfare-entry-badge win">${tHtml("待领 {0}", unclaimed)}</span>`
-        : myWins.length > 0
-          ? `<span class="me-cell-value">${myWins.length}</span>`
-          : "";
-    welfareCells.push(`
-      <button id="mobile-my-wins-btn" class="me-cell" type="button">
-        <span class="me-cell-icon">🏆</span>
-        <span class="me-cell-main">
-          <span class="me-cell-label">${tHtml("我的奖品 / 领奖中心")}</span>
-          <span class="me-cell-sub">${unclaimed > 0 ? tHtml("有新发放的奖品可立即领取") : tHtml("查看 Pro 天数、住宅 IP 与账号奖品")}</span>
-        </span>
-        ${winsBadge}
-        <span class="me-cell-arrow">›</span>
-      </button>
-    `);
-  }
-  if (welfareCells.length > 0) {
-    sections.push(`
-      <div class="me-section-title">${tHtml("福利活动")}</div>
-      <div class="me-section">${welfareCells.join("")}</div>
-    `);
-  }
-  return sections.join("");
+  return ""; // 福利活动入口已移除
 }
 
 function renderSponsorCardsHtml(
@@ -5863,12 +5836,6 @@ function renderDesktopLeftRail(state: ManagerSnapshot): string {
                </button>`
             : ""
         }
-        <button id="community-btn" class="wx-rail-util-btn" title="${tHtml("加入 AI 交流群 · QQ 1138663613")}" type="button">
-          ${ICON_COMMUNITY}
-        </button>
-        <button id="sponsor-btn" class="wx-rail-util-btn" title="${tHtml("Token 赞助 · 支持项目持续维护")}" type="button">
-          ${ICON_SPONSOR}
-        </button>
         <button id="settings-btn" class="wx-rail-util-btn ${state.globalShortcutError || updateState.result?.hasUpdate ? "has-warn" : ""}" title="${state.globalShortcutError ? escapeHtml(state.globalShortcutError) : t("设置与外观")}" type="button">
           ${ICON_SETTINGS}
           ${state.globalShortcutError || updateState.result?.hasUpdate ? `<span class="warn-dot" aria-hidden="true"></span>` : ""}
@@ -9131,6 +9098,11 @@ async function closeCurrentModal(): Promise<void> {
         await animateModalMorphClose(card, lastModalTriggerRect);
       }
     }
+    const overlay = document.querySelector<HTMLElement>(".inline-modal, .image-viewer");
+    if (overlay && snapshot && isMobilePlatform(snapshot.platform)) {
+      overlay.classList.add("modal-closing");
+      await new Promise((r) => window.setTimeout(r, 190));
+    }
     await setModal({ kind: "none" });
   } finally {
     closingCurrentModal = false;
@@ -9475,7 +9447,6 @@ function renderUpdateModal(): string {
         ${bodyHtml}
         <div class="modal-footer">
           <button id="modal-cancel-btn" class="btn" type="button" ${updateState.installing ? "disabled" : ""}>${tHtml("关闭")}</button>
-          <button id="update-community-btn" class="btn" type="button">${tHtml("交流群")}</button>
           ${pageBtn}
           ${primaryBtn}
         </div>
@@ -11305,6 +11276,13 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             <span id="appearance-corner-scale-val" class="notify-volume-pct">${Math.round(appearanceConfig.cornerScale * 100)}%</span>
           </div>
         </div>
+        <div class="notify-sound-row">
+          <span class="notify-sound-label">${tHtml("折射强度")}</span>
+          <div class="notify-sound-controls">
+            <input id="appearance-glass-refraction-slider" class="notify-volume-slider" type="range" min="0" max="200" step="1" value="${appearanceConfig.glassRefraction}" ${appearanceConfig.glassMode ? "" : "disabled"} />
+            <span id="appearance-glass-refraction-val" class="notify-volume-pct">${appearanceConfig.glassRefraction}</span>
+          </div>
+        </div>
       </div>
       ${!isMobile && findRawSplitExtensionTab() ? `
       <div class="appearance-section">
@@ -11495,14 +11473,6 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                   )
                   .join("")}
                 <div class="settings-nav-footer">
-                  <button id="settings-community-btn" class="settings-nav-link" type="button" title="${tHtml("QQ 群 1138663613 · 微信群 · Telegram 群")}">
-                    <span class="settings-nav-link-icon">${ICON_COMMUNITY}</span>
-                    <span>${tHtml("AI 交流群")}</span>
-                  </button>
-                  <button id="settings-sponsor-btn" class="settings-nav-link" type="button" title="${tHtml("微信支付 · 支付宝 · 币安支付")}">
-                    <span class="settings-nav-link-icon">${ICON_SPONSOR}</span>
-                    <span>${tHtml("Token 赞助")}</span>
-                  </button>
                   <button id="settings-update-btn" class="settings-nav-link" type="button">
                     <span class="settings-nav-link-icon">${ICON_UPDATE}</span>
                     <span>${tHtml("检查更新")}</span>
@@ -11620,7 +11590,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
               <button class="settings-tab-btn${isBatch ? " active" : ""}" type="button" data-add-mode="batch" ${saving ? "disabled" : ""}>${tHtml("批量导入 Cookie")}</button>
             </div>
           ` : ""}
-          ${!isBatch ? `<input id="modal-alias-input" class="modal-input" maxlength="60" placeholder="${aliasPlaceholder}" aria-label="${tHtml("备注名称")}" value="${escapeHtml(modal.draft)}" ${saving ? "disabled" : ""} />` : ""}
+          ${!isBatch ? `<label class="modal-desc" for="modal-alias-input">${tHtml("备注名（只是备注，原登录邮箱会保留并在列表里显示）")}${currentAcc?.loginEmail ? ` · ${escapeHtml(currentAcc.loginEmail)}` : ""}</label><input id="modal-alias-input" class="modal-input" maxlength="60" placeholder="${aliasPlaceholder}" aria-label="${tHtml("备注名称")}" value="${escapeHtml(modal.draft)}" ${saving ? "disabled" : ""} />` : ""}
           ${supportsProxy ? `
             ${pools.length > 0 ? `
               <label class="modal-desc" for="modal-proxy-pool-select">${tHtml("代理方式（绑定代理池或使用独立代理）")}</label>
@@ -13844,8 +13814,6 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       { label: state.cloudAccount?.loggedIn ? t("管理叠号账号与设备") : t("登录 / 注册叠号账号"), tag: t("账号"), action: "open-account" },
       { label: t("打开外观与毛玻璃设置"), tag: t("设置"), action: "open-appearance" },
       { label: t("切换浅色 / 深色主题"), tag: t("主题"), action: "cycle-theme" },
-      { label: t("加入 AI 交流群"), tag: t("社区"), action: "open-community" },
-      { label: t("Token 赞助支持"), tag: t("赞赏"), action: "open-sponsor" },
     ];
     for (const qc of quickCmds) {
       if (!q || qc.label.toLowerCase().includes(q)) {
@@ -14003,21 +13971,6 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             <button id="account-refresh-btn" class="mini-btn" type="button" ${anyBusy ? "disabled" : ""}>${aModal.devicesBusy ? tHtml("刷新中") : tHtml("刷新")}</button>
           </div>
 
-          <div class="account-panel-section account-wins-bar">
-            <div class="account-section-head" style="margin-bottom:0">
-              <span class="account-section-title">🏆 ${tHtml("我的奖品 / 领奖中心")}</span>
-              <div style="display:flex;align-items:center;gap:8px">
-                ${
-                  getUnclaimedWinsCount() > 0
-                    ? `<span class="welfare-entry-badge win">${tHtml("待领 {0}", getUnclaimedWinsCount())}</span>`
-                    : getMyWinsList().length > 0
-                      ? `<span class="account-section-meta">${tHtml("{0} 条记录", getMyWinsList().length)}</span>`
-                      : `<span class="account-section-meta">${tHtml("Pro / 节点 / 账号")}</span>`
-                }
-                <button id="account-open-my-wins-btn" class="mini-btn" type="button">${tHtml("查看奖品")}</button>
-              </div>
-            </div>
-          </div>
 
           ${
             proPluginAvailable && showProUi
@@ -14143,6 +14096,18 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       bodyHtml = `<div class="modal-hint">${tHtml("正在加载预览内容…")}</div>`;
     } else if (mp.error && !previewText) {
       bodyHtml = `<div class="update-error-box" role="alert">${escapeHtml(tBackend(mp.error))}</div>`;
+    } else if (mp.mediaKind === "image" && readyUrl) {
+      const saveBtn = mp.localPath
+        ? `<button class="btn primary image-viewer-save" data-media-save-cache="${escapeHtml(mp.localPath)}" data-media-save-name="${escapeHtml(mp.name)}" type="button">${isMobilePlatform(snapshot?.platform) ? tHtml("保存到相册") : tHtml("保存到下载")}</button>`
+        : isSafeExternalHttpUrl(mp.url) || mp.url.trim().toLowerCase().startsWith("data:")
+          ? `<button class="btn primary image-viewer-save" data-media-save-url="${escapeHtml(mp.url)}" data-media-save-name="${escapeHtml(mp.name)}" data-media-save-mime="${escapeHtml(mp.mimeType ?? "")}" type="button">${isMobilePlatform(snapshot?.platform) ? tHtml("保存到相册") : tHtml("保存到下载")}</button>`
+          : "";
+      return `
+      <div class="image-viewer" role="dialog" aria-modal="true">
+        <img id="image-viewer-img" class="image-viewer-img" src="${escapeHtml(readyUrl)}" alt="${escapeHtml(mp.name)}" draggable="false" />
+        <button id="modal-cancel-btn" class="image-viewer-close" type="button" aria-label="${tHtml("关闭")}">×</button>
+        ${saveBtn}
+      </div>`;
     } else if (mp.mediaKind === "image") {
       bodyHtml = `<img class="media-preview-img" src="${escapeHtml(readyUrl)}" alt="${escapeHtml(mp.name)}" />`;
     } else if (mp.mediaKind === "video") {
@@ -14345,6 +14310,7 @@ function renderAccountRowHtml(
         <div class="account-meta">
           <div class="account-alias-row">
             <span class="account-alias" title="${escapeHtml(localizeAccountAlias(acc.alias))}">${escapeHtml(localizeAccountAlias(acc.alias))}</span>
+            ${acc.loginEmail && acc.loginEmail !== acc.alias ? `<span class="account-login-email" title="${escapeHtml(acc.loginEmail)}">${escapeHtml(acc.loginEmail)}</span>` : ""}
             ${proxyBadgeHtml}
             ${(acc.providerId === "hark" || acc.providerId === "muse") && acc.lightweightChat ? `<span class="proxy-badge lightweight-pill" title="${tHtml("已开启原生轻量单聊")}">${tHtml("轻量")}</span>` : ""}
             ${shortcutHint}
@@ -14839,9 +14805,11 @@ function renderMobileContactsTab(state: ManagerSnapshot): string {
         ? allProviderAccs.filter(
             (a) =>
               a.alias.toLowerCase().includes(query) ||
+              (a.loginEmail ?? "").toLowerCase().includes(query) ||
               (a.quotaText ?? "").toLowerCase().includes(query)
           )
         : allProviderAccs;
+      if (allProviderAccs.length === 0 && !p.isCustom) return "";
       if (query && filteredAccs.length === 0) return "";
       const collapsed = !forceExpand && mobileCollapsedGroups.has(groupKey);
       const authedCount = allProviderAccs.filter((a) => a.authState === "authenticated").length;
@@ -14904,7 +14872,7 @@ function renderMobileContactsTab(state: ManagerSnapshot): string {
     : extAgents;
   const extCollapsed = !forceExpand && mobileCollapsedGroups.has("external");
   const extSectionHtml =
-    query && filteredExts.length === 0
+    filteredExts.length === 0
       ? ""
       : `
         <div class="qq-section">
@@ -15167,22 +15135,6 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
               <span class="me-cell-label">${tHtml("检查更新")}</span>
             </span>
             ${hasUpdate ? `<span class="me-update-badge">v${escapeHtml(updateState.result!.latestVersion)}</span>` : ""}
-            <span class="me-cell-arrow">›</span>
-          </button>
-          <button id="community-btn" class="me-cell" type="button">
-            <span class="me-cell-icon">${ICON_COMMUNITY}</span>
-            <span class="me-cell-main">
-              <span class="me-cell-label">${tHtml("AI 交流群")}</span>
-              <span class="me-cell-sub">${tHtml("QQ 群 1138663613 · 微信群 · Telegram 群")}</span>
-            </span>
-            <span class="me-cell-arrow">›</span>
-          </button>
-          <button id="sponsor-btn" class="me-cell" type="button">
-            <span class="me-cell-icon">${ICON_SPONSOR}</span>
-            <span class="me-cell-main">
-              <span class="me-cell-label">${tHtml("Token 赞助")}</span>
-              <span class="me-cell-sub">${tHtml("微信支付 · 支付宝 · 币安支付")}</span>
-            </span>
             <span class="me-cell-arrow">›</span>
           </button>
         </div>
@@ -18366,6 +18318,12 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
           }
           `
             : `
+        <div class="group-plus-panel ${groupPlusPanelOpen ? "open" : ""}">
+          <div class="group-plus-actions">
+            <button id="group-attach-btn" class="group-plus-action" type="button" ${groupSending ? "disabled" : ""}><span class="group-plus-action-icon">＋</span><span>${tHtml("图片 / 文件")}</span></button>
+            <button id="group-template-btn" class="group-plus-action" type="button"><span class="group-plus-action-icon">${ICON_TEMPLATE}</span><span>${tHtml("快捷指令")}</span></button>
+            <button id="group-note-btn" class="group-plus-action" type="button"><span class="group-plus-action-icon">${ICON_NOTEBOOK_SM}</span><span>${tHtml("笔记本")}</span></button>
+          </div>
         <div class="group-workflow-bar">
           <div class="workflow-mode-group">
             <span class="workflow-label">${tHtml("模式")}</span>
@@ -18449,6 +18407,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
             .join("")}
         </div>
         <div id="group-target-hint" class="group-composer-hint">${escapeHtml(targetHint)}</div>
+        </div>
         `
         }
         <div class="group-input-wrap">
@@ -18456,9 +18415,11 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
           <div id="group-slash-menu" class="group-mention-menu slash-menu" hidden></div>
           <input id="group-file-input" type="file" multiple hidden />
           <div class="group-input-row">
-            <button id="group-attach-btn" class="btn direct-attach-btn" type="button" title="${tHtml(isMobilePlatform(state.platform) ? "附加图片或文件（单次最多 6 个，单文件 ≤ 50MB）" : "附加图片或文件（≤ 50MB 直接上传，> 50MB 自动按本地路径引用；最多 6 个）")}" ${groupSending ? "disabled" : ""}>+</button>
+            ${isMobilePlatform(state.platform)
+              ? `<button id="group-plus-btn" class="btn direct-attach-btn group-plus-btn ${groupPlusPanelOpen ? "open" : ""}" type="button" aria-label="${tHtml("更多功能")}">+</button>`
+              : `<button id="group-attach-btn" class="btn direct-attach-btn" type="button" title="${tHtml("附加图片或文件（≤ 50MB 直接上传，> 50MB 自动按本地路径引用；最多 6 个）")}" ${groupSending ? "disabled" : ""}>+</button>
             <button id="group-template-btn" class="btn direct-attach-btn" type="button" title="${tHtml("Prompt 快捷指令模板（输入 / 呼出）")}">${ICON_TEMPLATE}</button>
-            <button id="group-note-btn" class="btn direct-attach-btn" type="button" title="${tHtml("从笔记本引用内容")}">${ICON_NOTEBOOK_SM}</button>
+            <button id="group-note-btn" class="btn direct-attach-btn" type="button" title="${tHtml("从笔记本引用内容")}">${ICON_NOTEBOOK_SM}</button>`}
             ${!isMobilePlatform(state.platform) ? `<button class="btn direct-attach-btn" data-insert-workflow-prompt="group" type="button" title="${tHtml("让群内 AI 生成可导入创意工作台的工作流")}">✨</button>` : ""}
             <div class="composer-input-box">
               ${
@@ -19431,6 +19392,69 @@ function bindGroupMessageRegionEvents(
       }
     });
   });
+}
+
+
+function bindImageViewerGestures(): void {
+  const img = document.querySelector<HTMLImageElement>("#image-viewer-img");
+  if (!img) return;
+  let scale = 1, tx = 0, ty = 0;
+  const pointers = new Map<number, { x: number; y: number }>();
+  let pinchDist = 0, pinchScale = 1, lastTap = 0;
+  const apply = () => {
+    img.style.transform = `translate(${tx}px, ${ty}px) scale(${scale})`;
+  };
+  const clampPan = () => {
+    const maxX = (img.clientWidth * (scale - 1)) / 2 + 60;
+    const maxY = (img.clientHeight * (scale - 1)) / 2 + 60;
+    tx = Math.max(-maxX, Math.min(maxX, tx));
+    ty = Math.max(-maxY, Math.min(maxY, ty));
+  };
+  img.addEventListener("pointerdown", (ev) => {
+    img.setPointerCapture(ev.pointerId);
+    pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+    if (pointers.size === 2) {
+      const [a, b] = [...pointers.values()];
+      pinchDist = Math.hypot(a.x - b.x, a.y - b.y);
+      pinchScale = scale;
+    }
+    const now = Date.now();
+    if (pointers.size === 1 && now - lastTap < 300) {
+      scale = scale > 1 ? 1 : 2.5;
+      if (scale === 1) { tx = 0; ty = 0; }
+      img.classList.add("zoom-anim");
+      apply();
+      window.setTimeout(() => img.classList.remove("zoom-anim"), 220);
+      lastTap = 0;
+    } else {
+      lastTap = now;
+    }
+  });
+  img.addEventListener("pointermove", (ev) => {
+    const prev = pointers.get(ev.pointerId);
+    if (!prev) return;
+    pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+    if (pointers.size === 2 && pinchDist > 0) {
+      const [a, b] = [...pointers.values()];
+      const dist = Math.hypot(a.x - b.x, a.y - b.y);
+      scale = Math.max(1, Math.min(5, pinchScale * (dist / pinchDist)));
+      if (scale === 1) { tx = 0; ty = 0; }
+      clampPan(); apply();
+    } else if (pointers.size === 1 && scale > 1) {
+      tx += ev.clientX - prev.x;
+      ty += ev.clientY - prev.y;
+      clampPan(); apply();
+    }
+  });
+  const release = (ev: PointerEvent) => { pointers.delete(ev.pointerId); };
+  img.addEventListener("pointerup", release);
+  img.addEventListener("pointercancel", release);
+  img.addEventListener("wheel", (ev) => {
+    ev.preventDefault();
+    scale = Math.max(1, Math.min(5, scale * (ev.deltaY < 0 ? 1.12 : 0.89)));
+    if (scale === 1) { tx = 0; ty = 0; }
+    clampPan(); apply();
+  }, { passive: false });
 }
 
 function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
@@ -22309,6 +22333,10 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     }
   };
 
+  document.querySelector("#group-plus-btn")?.addEventListener("click", () => {
+    groupPlusPanelOpen = !groupPlusPanelOpen;
+    render();
+  });
   document.querySelector("#group-attach-btn")?.addEventListener("click", () => {
     const gid = state.activeGroupId;
     if (!gid) return;
@@ -29148,6 +29176,15 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   document.querySelector("#sync-close-x-btn")?.addEventListener("click", handleCloseModalClick);
   document.querySelector("#proxy-pool-close-x-btn")?.addEventListener("click", handleCloseModalClick);
 
+  // 点击弹窗外区域关闭（图片查看器点空白处也关闭）
+  document.querySelector<HTMLElement>(".inline-modal")?.addEventListener("click", (ev) => {
+    if (ev.target === ev.currentTarget) void handleCloseModalClick();
+  });
+  document.querySelector<HTMLElement>(".image-viewer")?.addEventListener("click", (ev) => {
+    if (ev.target === ev.currentTarget) void handleCloseModalClick();
+  });
+  bindImageViewerGestures();
+
   document.querySelector("#modal-confirm-btn")?.addEventListener("click", async () => {
     const currentModal = modal;
     if (currentModal.kind === "add" || currentModal.kind === "rename") {
@@ -30256,6 +30293,12 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     const valEl = document.querySelector("#appearance-corner-scale-val");
     if (valEl) valEl.textContent = `${Math.round(val * 100)}%`;
     updateAppearanceConfig({ cornerScale: val }, false);
+  });
+  document.querySelector<HTMLInputElement>("#appearance-glass-refraction-slider")?.addEventListener("input", (ev) => {
+    const val = Number((ev.currentTarget as HTMLInputElement).value);
+    const valEl = document.querySelector("#appearance-glass-refraction-val");
+    if (valEl) valEl.textContent = `${val}`;
+    updateAppearanceConfig({ glassRefraction: val }, false);
   });
   document.querySelector<HTMLInputElement>("#appearance-reduce-motion")?.addEventListener("change", (ev) => {
     updateAppearanceConfig({ reduceMotion: Boolean((ev.currentTarget as HTMLInputElement).checked) }, false);
