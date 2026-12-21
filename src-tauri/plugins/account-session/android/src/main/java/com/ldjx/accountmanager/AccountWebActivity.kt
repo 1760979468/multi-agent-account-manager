@@ -76,6 +76,7 @@ import java.util.concurrent.atomic.AtomicLong
 class AccountWebActivity : AppCompatActivity() {
 
     private lateinit var headerTitleView: TextView
+    private lateinit var headerIconView: TextView
     private lateinit var backBtn: Button
     private lateinit var refreshBtn: Button
     private lateinit var closePopupBtn: Button
@@ -1309,8 +1310,8 @@ class AccountWebActivity : AppCompatActivity() {
 
     private fun buildNativeHierarchy() {
         val dark = isDarkUi()
-        val rootBg = Color.parseColor(if (dark) "#0F141F" else "#F7F7F7")
-        val topBarBg = Color.parseColor(if (dark) "#151B28" else "#EDEDED")
+        val rootBg = Color.parseColor(if (dark) "#24232C" else "#EEF0F4")
+        val topBarBg = Color.parseColor(if (dark) "#24232C" else "#EEF0F4")
         val titleColor = Color.parseColor(if (dark) "#F1F5F9" else "#191919")
         val btnTextColor = Color.parseColor(if (dark) "#E2E8F0" else "#191919")
         val popupBg = Color.parseColor(if (dark) "#0F141F" else "#FFFFFF")
@@ -1377,18 +1378,36 @@ class AccountWebActivity : AppCompatActivity() {
             }
         }
 
-        headerTitleView = TextView(this).apply {
+        // AI 名称改图标：服务商首字母玻璃圆图标在上，昵称在下居中（不再显示「Muse · 2号」一行）
+        headerIconView = TextView(this).apply {
             setTextColor(titleColor)
             textSize = 15f
+            gravity = Gravity.CENTER
+            background = glassCapsule()
+            layoutParams = LinearLayout.LayoutParams(dp(34), dp(34))
+        }
+        headerTitleView = TextView(this).apply {
+            setTextColor(titleColor)
+            textSize = 14f
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            )
+        }
+        val headerCenter = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
             setPadding(dp(96), 0, dp(96), 0)
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.CENTER,
             )
+            addView(headerIconView)
+            addView(headerTitleView)
         }
 
         refreshBtn = Button(this).apply {
@@ -1418,7 +1437,7 @@ class AccountWebActivity : AppCompatActivity() {
             }
         }
 
-        topBar.addView(headerTitleView)
+        topBar.addView(headerCenter)
         topBar.addView(backBtn)
         topBar.addView(refreshBtn)
 
@@ -1656,7 +1675,10 @@ class AccountWebActivity : AppCompatActivity() {
         closePopupBtn.text = AccountSessionLanguage.text("关闭认证", "Close")
         downloadOpenBtn.text = AccountSessionLanguage.text("打开", "Open")
         downloadDirBtn.text = AccountSessionLanguage.text("下载目录", "Downloads")
-        headerTitleView.text = AccountSessionLanguage.text("正在核验会话…", "Verifying session…")
+        headerIconView.text = spec.providerName.trim().firstOrNull()?.toString() ?: "A"
+        headerTitleView.text = spec.alias.ifBlank {
+            AccountSessionLanguage.text("正在核验会话…", "Verifying session…")
+        }
         loadingView.visibility = View.VISIBLE
 
         val cached = if (hasMultiProfile) RecentAccountPages.take(this, spec) else null
@@ -2143,7 +2165,10 @@ class AccountWebActivity : AppCompatActivity() {
             return
         }
         val wv = mainWebView ?: return
-        headerTitleView.text = AccountSessionLanguage.localizeTitle(title)
+        headerIconView.text = spec.providerName.trim().firstOrNull()?.toString() ?: "A"
+        headerTitleView.text = spec.alias.ifBlank {
+            AccountSessionLanguage.localizeTitle(title).substringAfter(" · ", title)
+        }
         loadingView.visibility = View.GONE
         wv.visibility = View.VISIBLE
         wv.isFocusable = true

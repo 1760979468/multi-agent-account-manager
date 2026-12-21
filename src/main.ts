@@ -2238,6 +2238,8 @@ const ICON_CONTACTS = `<svg width="18" height="18" viewBox="0 0 24 24" fill="non
 const ICON_ME = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M20 21a8 8 0 0 0-16 0"/></svg>`;
 const ICON_PLUS = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>`;
 const ICON_GRIP_SIX = `<svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="5.5" cy="3.5" r="1.3"/><circle cx="10.5" cy="3.5" r="1.3"/><circle cx="5.5" cy="8" r="1.3"/><circle cx="10.5" cy="8" r="1.3"/><circle cx="5.5" cy="12.5" r="1.3"/><circle cx="10.5" cy="12.5" r="1.3"/></svg>`;
+const ICON_ROBOT = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="8" width="16" height="12" rx="4"/><path d="M12 8V4"/><path d="M8.5 4h7"/><circle cx="9" cy="14" r="0.6" fill="currentColor"/><circle cx="15" cy="14" r="0.6" fill="currentColor"/></svg>`;
+const ICON_GEAR = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.51 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9c.24.6.86 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1z"/></svg>`;
 const ICON_CHAT_BUBBLE = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>`;
 const ICON_MORE_DOTS = `<svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>`;
 const ICON_PANEL_LEFT_CLOSE = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><line x1="9" y1="3" x2="9" y2="21"/><polyline points="14 9 11 12 14 15"/></svg>`;
@@ -2497,9 +2499,26 @@ function effectiveTheme(): "light" | "dark" {
   return themeMode;
 }
 
+function syncThemeColorMeta(): void {
+  const dark = effectiveTheme() === "dark";
+  let glass = true;
+  try { glass = appearanceConfig.glassMode; } catch { glass = true; }
+  const color = glass
+    ? dark ? "#24232c" : "#eef0f4"
+    : dark ? "#11151d" : "#f5f7fb";
+  let meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+  if (!meta) {
+    meta = document.createElement("meta");
+    meta.name = "theme-color";
+    document.head.appendChild(meta);
+  }
+  meta.content = color;
+}
+
 function applyTheme(): void {
   const effective = effectiveTheme();
   document.documentElement.dataset.theme = effective;
+  syncThemeColorMeta();
   void invoke("set_app_theme", {
     mode: themeMode,
     effectiveDark: effective === "dark",
@@ -2562,6 +2581,7 @@ const DEFAULT_APPEARANCE: AppearanceConfig = {
   glassRefraction: 158,
   bgImageKind: "none",
   bgAnimeCategories: BG_ANIME_CATEGORIES.map((c) => c.value),
+  bgBlurPx: 0,
 };
 
 function loadAppearanceConfig(): AppearanceConfig {
@@ -2597,6 +2617,7 @@ function loadAppearanceConfig(): AppearanceConfig {
         parsed.bgImageKind === "custom" || parsed.bgImageKind === "anime"
           ? parsed.bgImageKind
           : "none",
+      bgBlurPx: clampNum(parsed.bgBlurPx, 0, 20, DEFAULT_APPEARANCE.bgBlurPx),
       bgAnimeCategories: (() => {
         const valid = new Set(BG_ANIME_CATEGORIES.map((c) => c.value));
         const raw = (parsed as { bgAnimeCategories?: unknown; bgAnimeCategory?: unknown }).bgAnimeCategories;
@@ -2631,91 +2652,99 @@ function hexToRgba(hex: string, alpha: number): string {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
-// 折射透镜（参考 Veyra dock-refract）：SDF 圆角矩形 + circleMap 边缘剖面，
-// 只在距边缘 depth 内的带状区位移、中心不位移；按元素实际尺寸生成位移贴图。
-// dock 参数 depth=18 / push=14；滑杆 refract 默认 158，ratio=refract/158（上限 200/158），
-// feDisplacementMap scale = -2*push*ratio（贴图通道偏差 ±0.5，故边缘最大位移 ≈ push*ratio px）。
-const GLASS_LENS_DEPTH = 18;
-const GLASS_LENS_PUSH = 14;
+// 折射透镜（严格对齐 Veyra 官方 dock-refract.js，gybeyond1/Veyra）：
+// SCALE=28 固定；dock depth=18/push=14，blob(选中胶囊) depth=12/push=9；
+// lensRatio=refract/158，上限 200/158；SDF 圆角矩形 + circleMap 只折射边缘、中心不位移；
+// 滤镜链 feGaussianBlur(stdDeviation=--glass-blur) -> feColorMatrix saturate .85
+// -> feDisplacementMap scale=28（贴图按元素实际尺寸生成，MAX_EDGE=640 等比缩小）；
+// filter 区域 x=-40/y=-40/w+80/h+80（userSpaceOnUse），feImage x=0/y=0/w/h 与元素框严格对齐，
+// 四边（含下方边缘）同等弯折。半径取元素 computed borderTopLeftRadius（全胶囊=h/2）。
+const GLASS_LENS_SCALE = 28;
+const GLASS_LENS_MAX_EDGE = 640;
 const GLASS_LENS_BASE_REFRACT = 158;
 
 interface GlassLensSpec {
   filterId: string;
+  blurId: string;
   dispId: string;
   imageId: string;
   selector: string;
-  radius: () => number;
+  depth: number;
+  push: number;
 }
 const GLASS_LENS_SPECS: GlassLensSpec[] = [
   {
     filterId: "maam-glass-lens-dock",
+    blurId: "maam-glass-lens-dock-blur",
     dispId: "maam-glass-lens-dock-disp",
     imageId: "maam-glass-lens-dock-map",
     selector: ".wx-mobile .mobile-bottom-nav",
-    radius: () => 24 * appearanceConfig.cornerScale,
+    depth: 18,
+    push: 14,
   },
   {
     filterId: "maam-glass-lens-pill",
+    blurId: "maam-glass-lens-pill-blur",
     dispId: "maam-glass-lens-pill-disp",
     imageId: "maam-glass-lens-pill-map",
     selector: ".wx-mobile .mobile-bottom-nav .lg-lens",
-    radius: () => 18 * appearanceConfig.cornerScale,
+    depth: 12,
+    push: 9,
   },
 ];
 const glassLensMapCache = new Map<string, string>();
 
-function roundedRectSdf(px: number, py: number, halfW: number, halfH: number, r: number): number {
-  const qx = Math.abs(px) - (halfW - r);
-  const qy = Math.abs(py) - (halfH - r);
-  const ax = Math.max(qx, 0);
-  const ay = Math.max(qy, 0);
-  return Math.hypot(ax, ay) + Math.min(Math.max(qx, qy), 0) - r;
+// Veyra lensDisplacement 原样移植：返回 [dx, dy]（像素，指向内侧）
+function lensDisplacement(
+  x: number, y: number, w: number, h: number,
+  radius: number, depth: number, push: number
+): [number, number] {
+  const px = x - w / 2, py = y - h / 2;
+  const r = Math.min(radius, w / 2, h / 2);
+  const qx = Math.abs(px) - (w / 2 - r), qy = Math.abs(py) - (h / 2 - r);
+  const sd = Math.sqrt(Math.max(qx, 0) * Math.max(qx, 0) + Math.max(qy, 0) * Math.max(qy, 0))
+    + Math.min(Math.max(qx, qy), 0) - r;
+  const d = Math.min(1, Math.max(0, -sd / depth));
+  const circle = 1 - Math.sqrt(Math.max(0, 1 - (1 - d) * (1 - d)));
+  const gr = Math.min(r * 1.5, w / 2, h / 2);
+  const gx = Math.abs(px) - (w / 2 - gr), gy = Math.abs(py) - (h / 2 - gr);
+  let nx: number, ny: number;
+  if (gx >= 0 || gy >= 0) { nx = Math.max(gx, 0); ny = Math.max(gy, 0); }
+  else if (gx >= gy) { nx = 1; ny = 0; }
+  else { nx = 0; ny = 1; }
+  const len = Math.sqrt(nx * nx + ny * ny) || 1;
+  nx = nx / len * (px < 0 ? -1 : 1);
+  ny = ny / len * (py < 0 ? -1 : 1);
+  return [circle * -push * nx, circle * -push * ny];
 }
 
-function buildGlassLensMapUrl(w: number, h: number, radius: number): string {
-  const key = `${w}x${h}r${radius.toFixed(1)}`;
+function buildGlassLensMapUrl(
+  w: number, h: number, radius: number, depth: number, push: number
+): string {
+  const key = `${Math.round(w)}x${Math.round(h)}r${radius.toFixed(1)}d${depth}p${push.toFixed(3)}`;
   const cached = glassLensMapCache.get(key);
   if (cached) return cached;
+  const factor = Math.min(1, GLASS_LENS_MAX_EDGE / Math.max(w, h));
+  const cw = Math.max(1, Math.round(w * factor));
+  const ch = Math.max(1, Math.round(h * factor));
   const canvas = document.createElement("canvas");
-  canvas.width = w;
-  canvas.height = h;
+  canvas.width = cw;
+  canvas.height = ch;
   const ctx = canvas.getContext("2d");
   if (!ctx) return "";
-  const img = ctx.createImageData(w, h);
-  const halfW = w / 2;
-  const halfH = h / 2;
-  const r = Math.max(0, Math.min(radius, halfW, halfH));
-  const depth = Math.min(GLASS_LENS_DEPTH, Math.max(1, Math.min(halfW, halfH) - 1));
-  const eps = 0.75;
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const px = x + 0.5 - halfW;
-      const py = y + 0.5 - halfH;
-      const i = (y * w + x) * 4;
-      const insideDist = -roundedRectSdf(px, py, halfW, halfH, r);
-      if (insideDist >= depth || insideDist <= -depth) {
-        // 中心（及远离边缘处）中性灰：不位移
-        img.data[i] = 128;
-        img.data[i + 1] = 128;
-        img.data[i + 2] = 128;
-        img.data[i + 3] = 255;
-        continue;
-      }
-      // circleMap 剖面：边缘处最陡、向内平滑衰减到 0
-      const t = Math.max(0, Math.min(1, 1 - Math.max(0, insideDist) / depth));
-      const f = Math.sqrt(Math.max(0, 1 - (1 - t) * (1 - t)));
-      // SDF 梯度 = 边缘外法线方向
-      const gx =
-        roundedRectSdf(px + eps, py, halfW, halfH, r) -
-        roundedRectSdf(px - eps, py, halfW, halfH, r);
-      const gy =
-        roundedRectSdf(px, py + eps, halfW, halfH, r) -
-        roundedRectSdf(px, py - eps, halfW, halfH, r);
-      const len = Math.hypot(gx, gy) || 1;
-      img.data[i] = Math.round(128 + (gx / len) * f * 127);
-      img.data[i + 1] = Math.round(128 + (gy / len) * f * 127);
-      img.data[i + 2] = 128;
-      img.data[i + 3] = 255;
+  const img = ctx.createImageData(cw, ch);
+  const data = img.data;
+  let i = 0;
+  for (let yy = 0; yy < ch; yy++) {
+    for (let xx = 0; xx < cw; xx++) {
+      const dxy = lensDisplacement(
+        (xx + 0.5) / factor, (yy + 0.5) / factor, w, h, radius, depth, push
+      );
+      data[i] = Math.round(255 * (0.5 + dxy[0] / GLASS_LENS_SCALE));
+      data[i + 1] = Math.round(255 * (0.5 + dxy[1] / GLASS_LENS_SCALE));
+      data[i + 2] = 128;
+      data[i + 3] = 255;
+      i += 4;
     }
   }
   ctx.putImageData(img, 0, 0);
@@ -2730,36 +2759,51 @@ function ensureGlassLensFilters(): void {
   const svg = document.createElementNS(ns, "svg");
   svg.setAttribute("id", "maam-glass-lens-svg");
   svg.setAttribute("aria-hidden", "true");
-  svg.style.cssText = "position:absolute;width:0;height:0;overflow:hidden;pointer-events:none;";
+  svg.style.cssText = "position:fixed;left:0;top:0;width:0;height:0;overflow:hidden;pointer-events:none;";
   svg.innerHTML = `<defs>${GLASS_LENS_SPECS.map(
-    (s) =>
-      `<filter id="${s.filterId}" x="-20%" y="-20%" width="140%" height="140%" color-interpolation-filters="sRGB"><feImage id="${s.imageId}" preserveAspectRatio="none" x="0%" y="0%" width="100%" height="100%" result="map"/><feDisplacementMap id="${s.dispId}" in="SourceGraphic" in2="map" scale="0" xChannelSelector="R" yChannelSelector="G"/></filter>`
+    (sp) =>
+      `<filter id="${sp.filterId}" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse" color-interpolation-filters="sRGB">` +
+      `<feGaussianBlur id="${sp.blurId}" in="SourceGraphic" stdDeviation="${appearanceConfig.glassBlurPx}" result="diffused"/>` +
+      `<feColorMatrix in="diffused" type="saturate" values=".85" result="soft"/>` +
+      `<feImage id="${sp.imageId}" result="lens" preserveAspectRatio="none"/>` +
+      `<feDisplacementMap id="${sp.dispId}" in="soft" in2="lens" scale="${GLASS_LENS_SCALE}" xChannelSelector="R" yChannelSelector="G"/>` +
+      `</filter>`
   ).join("")}</defs>`;
   document.body.appendChild(svg);
 }
 
-// 按当前元素尺寸（re）生成贴图并按滑杆值更新 scale；尺寸未变时只更新 scale，滑杆可实时拖动。
+// 按元素实际尺寸（re）生成贴图；滑杆 ratio 进贴图 push（官方做法），scale 恒 28。
 function refreshGlassLensFilters(): void {
   if (!document.body) return;
   const enabled = appearanceConfig.glassMode && appearanceConfig.glassRefraction > 0;
   if (!enabled) return;
   ensureGlassLensFilters();
-  const ratio = Math.min(
-    appearanceConfig.glassRefraction / GLASS_LENS_BASE_REFRACT,
-    200 / GLASS_LENS_BASE_REFRACT
+  const ratio = Math.max(
+    0,
+    Math.min(200 / GLASS_LENS_BASE_REFRACT, appearanceConfig.glassRefraction / GLASS_LENS_BASE_REFRACT)
   );
-  const scale = String((-2 * GLASS_LENS_PUSH * ratio).toFixed(2));
   for (const spec of GLASS_LENS_SPECS) {
-    document.getElementById(spec.dispId)?.setAttribute("scale", scale);
+    document.getElementById(spec.blurId)?.setAttribute(
+      "stdDeviation",
+      String(Math.max(0, Math.min(24, appearanceConfig.glassBlurPx)))
+    );
     const el = document.querySelector<HTMLElement>(spec.selector);
+    const filterEl = document.getElementById(spec.filterId);
     const imageEl = document.getElementById(spec.imageId);
-    if (!el || !imageEl) continue;
-    const rect = el.getBoundingClientRect();
-    // 贴图按元素尺寸生成（上限等比缩小，feImage 拉伸回元素框，边缘带宽比例不变）
-    const shrink = Math.min(1, 640 / Math.max(1, rect.width), 160 / Math.max(1, rect.height));
-    const w = Math.max(8, Math.round(rect.width * shrink));
-    const h = Math.max(8, Math.round(rect.height * shrink));
-    const url = buildGlassLensMapUrl(w, h, spec.radius() * shrink);
+    if (!el || !filterEl || !imageEl) continue;
+    const w = el.offsetWidth;
+    const h = el.offsetHeight;
+    if (w < 2 || h < 2) continue;
+    const radius = parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0;
+    const url = buildGlassLensMapUrl(w, h, radius, spec.depth, spec.push * ratio);
+    filterEl.setAttribute("x", "-40");
+    filterEl.setAttribute("y", "-40");
+    filterEl.setAttribute("width", String(w + 80));
+    filterEl.setAttribute("height", String(h + 80));
+    imageEl.setAttribute("x", "0");
+    imageEl.setAttribute("y", "0");
+    imageEl.setAttribute("width", String(w));
+    imageEl.setAttribute("height", String(h));
     if (url && imageEl.getAttribute("href") !== url) {
       imageEl.setAttribute("href", url);
     }
@@ -2785,6 +2829,7 @@ function applyBgImage(): void {
   const rootEl = document.documentElement;
   const has = appearanceConfig.bgImageKind !== "none" && Boolean(bgImageDataUrl);
   rootEl.dataset.hasBgImage = has ? "true" : "false";
+  rootEl.style.setProperty("--bg-blur", `${appearanceConfig.bgBlurPx}px`);
   if (has) rootEl.style.setProperty("--bg-image", `url("${bgImageDataUrl}")`);
   else rootEl.style.removeProperty("--bg-image");
 }
@@ -2861,6 +2906,7 @@ function applyAppearance(): void {
   rootEl.dataset.reduceMotion = appearanceConfig.reduceMotion ? "true" : "false";
   rootEl.dataset.perfMode = appearanceConfig.performanceMode ? "true" : "false";
   applyBgImage();
+  syncThemeColorMeta();
 }
 
 function updateAppearanceConfig(patch: Partial<AppearanceConfig>, rerender = true): void {
@@ -2884,6 +2930,7 @@ function updateAppearanceConfig(patch: Partial<AppearanceConfig>, rerender = tru
       0,
       Math.min(200, Number(patch.glassRefraction ?? appearanceConfig.glassRefraction))
     ),
+    bgBlurPx: Math.max(0, Math.min(20, Number(patch.bgBlurPx ?? appearanceConfig.bgBlurPx))),
   };
   try {
     localStorage.setItem(APPEARANCE_STORAGE_KEY, JSON.stringify(appearanceConfig));
@@ -3032,7 +3079,6 @@ let mobileGroupListOpen = false;
 type MobileTab = "messages" | "contacts" | "me";
 let mobileTab: MobileTab = "messages";
 let mobileQuickMenuOpen = false;
-let mobileFilterPanelOpen = false;
 let mobileContactQuery = "";
 let mobileMessagesQuery = "";
 let mobileGroupToolsOpen = false;
@@ -6624,7 +6670,7 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
     } else if (!sidebarQuota && acc.quotaText) {
       preview = tBackend(acc.quotaText);
     } else if (sidebarQuota) {
-      preview = lightweight ? t("点击开始对话") : t("点击打开会话");
+      preview = "";
     }
     const latestDirectTs = latestMessageTimestamp(directChat?.messages);
     const timeMs = latestDirectTs || acc.createdAtMs;
@@ -11483,6 +11529,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     `;
 
     const appearanceTabHtml = `
+      <div class="appearance-group-title">${tHtml("主题与色彩")}</div>
       <div class="appearance-section">
         <div class="appearance-row-head">
           <div>
@@ -11514,6 +11561,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           </label>
         </div>
       </div>
+      <div class="appearance-group-title">${tHtml("界面")}</div>
       <div class="appearance-section">
         <div class="appearance-row-head">
           <div class="appearance-title">${tHtml("界面密度")}</div>
@@ -11542,7 +11590,10 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             })()}
           </div>
         </div>
-        <label class="setting-row" style="padding:4px 0 0;" for="appearance-glass-mode">
+      </div>
+      <div class="appearance-group-title">${tHtml("玻璃材质")}</div>
+      <div class="appearance-section">
+        <label class="setting-row" style="padding:0;" for="appearance-glass-mode">
           <div>
             <div class="appearance-title">${tHtml("玻璃模式")}</div>
             <div class="appearance-sub">${tHtml("真透明玻璃材质：低浓度 + 四边高光，参数可调")}</div>
@@ -11586,12 +11637,20 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         </div>
       </div>
 
+      <div class="appearance-group-title">${tHtml("背景图")}</div>
       <div class="appearance-section">
         <div>
           <div class="appearance-title">${tHtml("背景图")}</div>
           <div class="appearance-sub">${tHtml("全局背景，玻璃表面会透出图片；带轻遮罩保证文字可读")}</div>
         </div>
         ${appearanceConfig.bgImageKind !== "none" && bgImageDataUrl ? `<div class="appearance-bg-preview" style="background-image:url('${bgImageDataUrl}')"></div>` : ""}
+        <div class="notify-sound-row">
+          <span class="notify-sound-label">${tHtml("背景模糊")}</span>
+          <div class="notify-sound-controls">
+            <input id="appearance-bg-blur-slider" class="notify-volume-slider" type="range" min="0" max="20" step="0.5" value="${appearanceConfig.bgBlurPx}" />
+            <span id="appearance-bg-blur-val" class="notify-volume-pct">${appearanceConfig.bgBlurPx}px</span>
+          </div>
+        </div>
         <div class="appearance-bg-actions">
           <label class="btn" style="cursor:pointer;">
             ${tHtml("选择自己的图片")}
@@ -11632,6 +11691,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         ` : ""}
       </div>
       ` : ""}
+      <div class="appearance-group-title">${tHtml("动效与性能")}</div>
       <div class="appearance-section">
         <label class="setting-row" style="padding:0;" for="appearance-reduce-motion">
           <div>
@@ -14862,7 +14922,7 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
     } else if (!sidebarQuota && acc.quotaText) {
       preview = tBackend(acc.quotaText);
     } else if (sidebarQuota) {
-      preview = lightweight ? t("点击开始对话") : t("点击打开会话");
+      preview = "";
     }
 
     const latestDirectTs = latestMessageTimestamp(directChat?.messages);
@@ -15033,7 +15093,7 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
           <div>${q ? t("未找到匹配的对话或聊天记录") : t("暂无对话与账号")}</div>
           <div>${q ? t("换个关键词试试") : t("点击右上角 + 新增 AI 账号或发起多账号群聊")}</div>
           <div class="im-empty-actions">
-            <button id="mobile-goto-contacts-btn" class="btn" type="button">${tHtml("前往联系人")}</button>
+            <button id="mobile-goto-contacts-btn" class="btn" type="button">${tHtml("前往伙伴")}</button>
             <button id="create-group-btn" class="btn primary" type="button">${tHtml("+ 发起群聊")}</button>
           </div>
         </div>
@@ -15042,13 +15102,14 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
 
   return `
     <div class="mobile-im-header wx-mob-header">
-      <div class="mobile-im-title">${tHtml("叠号")}</div>
+      <div class="mobile-im-title" aria-hidden="true"></div>
       <div class="mobile-im-header-actions">
         <button id="mobile-chat-sort-toggle-btn" class="ghost-icon-btn mobile-sort-btn ${desktopChatSortMode === "recent" ? "active" : ""}" data-chat-sort-toggle="1" type="button" title="${desktopChatSortMode === "recent" ? tHtml("当前：新消息置前（点击切回固定顺序）") : tHtml("当前：固定顺序，可拖动排序（点击切为新消息置前）")}" aria-label="${tHtml("消息列表排序")}">${ICON_SORT}<span>${desktopChatSortMode === "recent" ? tHtml("最近") : tHtml("固定")}</span></button>
-        <button id="mobile-filter-panel-btn" class="ghost-icon-btn mobile-plus-btn ${mobileFilterPanelOpen ? "active" : ""}" type="button" title="${tHtml("分组筛选")}" aria-label="${tHtml("分组筛选")}">${ICON_SETTINGS}</button>
+        <button id="mobile-quick-menu-btn" class="ghost-icon-btn mobile-plus-btn" type="button" title="${tHtml("快捷菜单")}" aria-label="${tHtml("快捷菜单")}">${ICON_PLUS}</button>
       </div>
-      ${mobileFilterPanelOpen ? `<div class="mobile-filter-panel">${renderChatPlatformFilterBar(state, "mobile")}</div>` : ""}
+      ${renderMobileQuickMenu(state)}
     </div>
+    ${renderChatPlatformFilterBar(state, "mobile")}
     <div class="mobile-search-bar wx-mob-search-bar">
       <span class="mobile-search-icon">${ICON_SEARCH}</span>
       <input id="mobile-messages-search" class="mobile-search-input" type="search" placeholder="${tHtml("搜索对话、账号或群聊")}" value="${escapeHtml(mobileMessagesQuery)}" />
@@ -15252,7 +15313,7 @@ function renderMobileContactsTab(state: ManagerSnapshot): string {
 
   return `
     <div class="mobile-im-header wx-mob-header">
-      <div class="mobile-im-title">${tHtml("联系人")}</div>
+      <div class="mobile-im-title" aria-hidden="true"></div>
       <div class="mobile-im-header-actions">
         <button id="mobile-quick-menu-btn" class="ghost-icon-btn mobile-plus-btn" type="button" title="${tHtml("快捷菜单")}" aria-label="${tHtml("快捷菜单")}">${ICON_PLUS}</button>
       </div>
@@ -15283,7 +15344,7 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
 
   return `
     <div class="mobile-im-header wx-mob-header">
-      <div class="mobile-im-title">${tHtml("设置")}</div>
+      <div class="mobile-im-title" aria-hidden="true"></div>
     </div>
     <div class="mobile-im-scroll">
       <div class="me-scroll-content">
@@ -15462,6 +15523,7 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
             <span class="me-cell-icon">${themeIcon(themeMode)}</span>
             <span class="me-cell-main">
               <span class="me-cell-label">${tHtml("外观主题")}</span>
+              <span class="me-cell-sub">${tHtml("主题模式 · 强调色 · 玻璃材质 · 背景图")}</span>
             </span>
             <span class="me-cell-val">${themeLabel(themeMode)}</span>
             <span class="me-cell-arrow">›</span>
@@ -16180,16 +16242,14 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
       <div class="group-chat-header cue-direct-header wx-mob-chat-header">
         <div class="cue-direct-identity wx-mob-direct-ident">
           ${isMobile && cfg.isModal ? `<button id="modal-cancel-btn" class="ghost-icon-btn mobile-chat-back-btn" type="button" aria-label="${tHtml("返回")}">←</button>` : ""}
-          ${cfg.presenceDotHtml ?? ""}
-          <div class="cue-direct-title-col">
-            <div class="cue-direct-title-row">
-              <span class="cue-direct-name">${escapeHtml(cfg.displayName)}</span>
-              ${cfg.modeSegHtml ?? cfg.badgeHtml}
-            </div>
-            ${cfg.quotaPillHtml ? `<div class="cue-direct-sub">${cfg.quotaPillHtml}</div>` : cfg.subHtml ? `<div class="cue-direct-sub">${cfg.subHtml}</div>` : ""}
+          <div class="cue-direct-title-col wx-mob-direct-title-col">
+            <span class="wx-mob-direct-icon">${cfg.avatarHtml}${cfg.presenceDotHtml ?? ""}</span>
+            <span class="cue-direct-name">${escapeHtml(cfg.displayName)}</span>
           </div>
+          <span class="wx-mob-direct-spacer" aria-hidden="true"></span>
         </div>
         <div class="group-header-actions cue-direct-actions wx-mob-hdr-ops">
+          ${cfg.modeSegHtml ?? ""}
           <button id="direct-search-toggle-btn" class="wx-hdr-btn icon-only ${directSearchOpen ? "active" : ""}" type="button" title="${tHtml("搜索当前对话")}">${ICON_SEARCH}</button>
           ${hasTopics ? `<div class="direct-topics-wrap"><button id="direct-topics-toggle-btn" class="wx-hdr-btn ${directTopicsOpen ? "active" : ""}" type="button" title="${tHtml("历史话题")}">${tHtml("话题({0})", archivedTopics.length)}</button>${topicsPopoverHtml}</div>` : ""}
           <button id="cue-direct-new-topic-btn" class="wx-hdr-btn" type="button" ${!canNewTopic || cueStageBusy ? "disabled" : ""}>${tHtml("新对话")}</button>
@@ -18945,7 +19005,7 @@ function render(): void {
     syncDesktopNoticeAutoDismiss(snapshot);
     if (showMobileGroupStage) {
       root.innerHTML = `
-        <div class="mobile-shell wx-mobile">
+        <div class="mobile-shell wx-mobile mobile-group-page">
           <div class="lg-blobs lg-blobs-mobile" aria-hidden="true">
             <div class="lg-blob lg-blob-1"></div>
             <div class="lg-blob lg-blob-2"></div>
@@ -18978,11 +19038,11 @@ function render(): void {
               <span class="mobile-nav-label">${tHtml("消息")}</span>
             </button>
             <button class="mobile-nav-item ${mobileTab === "contacts" ? "active" : ""}" data-mobile-tab="contacts" type="button">
-              <span class="mobile-nav-icon">${ICON_CONTACTS}</span>
-              <span class="mobile-nav-label">${tHtml("联系人")}</span>
+              <span class="mobile-nav-icon">${ICON_ROBOT}</span>
+              <span class="mobile-nav-label">${tHtml("伙伴")}</span>
             </button>
             <button class="mobile-nav-item ${mobileTab === "me" ? "active" : ""}" data-mobile-tab="me" type="button">
-              <span class="mobile-nav-icon">${ICON_ME}${hasAppUpdate ? `<span class="update-dot" aria-hidden="true"></span>` : ""}</span>
+              <span class="mobile-nav-icon">${ICON_GEAR}${hasAppUpdate ? `<span class="update-dot" aria-hidden="true"></span>` : ""}</span>
               <span class="mobile-nav-label">${tHtml("设置")}</span>
             </button>
           </nav>
@@ -20196,12 +20256,6 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     });
   });
 
-  document.querySelector("#mobile-filter-panel-btn")?.addEventListener("click", (ev) => {
-    ev.stopPropagation();
-    mobileFilterPanelOpen = !mobileFilterPanelOpen;
-    rerenderPreservingScroll();
-  });
-
   // 消息列表左右滑动切换分组（方向锁定，避免与纵向滚动冲突）
   (() => {
     const scrollEl = document.querySelector<HTMLElement>(".mobile-im-scroll");
@@ -20236,7 +20290,6 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       const idx = pills.findIndex((pl) => pl.id === cur);
       const nextIdx = dx < 0 ? idx + 1 : idx - 1;
       if (idx < 0 || nextIdx < 0 || nextIdx >= pills.length) return;
-      mobileFilterPanelOpen = false;
       setChatPlatformFilter(pills[nextIdx].id);
       rerenderPreservingScroll();
       const nl = document.querySelector<HTMLElement>(".mobile-im-scroll .im-chat-list");
@@ -20592,7 +20645,6 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         syncDesktopOverlayActive();
       }
       setChatPlatformFilter(next);
-      mobileFilterPanelOpen = false;
       if (isDesktop && targetSwitch?.kind === "group") {
         viewMode = "groups";
         cueStageError = "";
@@ -23493,10 +23545,6 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     void submitGroupMessage();
   });
 
-  document.querySelector("#theme-toggle-btn")?.addEventListener("click", () => {
-    cycleThemeMode();
-  });
-
   const openSettingsModal = async (initialTab: SettingsTab = "general") => {
     if (modal.kind !== "none") return;
     const bridgeCfg = state.settings.browserBridge;
@@ -23591,6 +23639,9 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
 
   document.querySelector("#settings-btn")?.addEventListener("click", () => {
     void openSettingsModal();
+  });
+  document.querySelector("#theme-toggle-btn")?.addEventListener("click", () => {
+    void openSettingsModal("appearance");
   });
   document.querySelectorAll<HTMLElement>("[data-open-im-settings]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -30898,6 +30949,12 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     updateAppearanceConfig({ glassRefraction: val }, false);
   });
 
+  document.querySelector<HTMLInputElement>("#appearance-bg-blur-slider")?.addEventListener("input", (ev) => {
+    const val = Number((ev.currentTarget as HTMLInputElement).value);
+    const valEl = document.querySelector("#appearance-bg-blur-val");
+    if (valEl) valEl.textContent = `${val}px`;
+    updateAppearanceConfig({ bgBlurPx: val }, false);
+  });
   document.querySelector<HTMLInputElement>("#appearance-bg-file")?.addEventListener("change", async (ev) => {
     const file = (ev.currentTarget as HTMLInputElement).files?.[0];
     if (file) { try { await setBgImageFromBlob(file, "custom"); } catch { window.alert(t("图片读取失败")); } }

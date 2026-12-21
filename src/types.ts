@@ -373,6 +373,8 @@ export interface AppearanceConfig {
   bgImageKind: "none" | "custom" | "anime";
   /** 二次元 API 已勾选分类（nekos.best，多选；换一张只从勾选里随机，至少一个） */
   bgAnimeCategories: string[];
+  /** 背景图模糊 0-20px，默认 0（不模糊） */
+  bgBlurPx: number;
 }
 
 export interface AiReplyNotificationPayload {

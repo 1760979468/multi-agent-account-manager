@@ -281,7 +281,7 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
         activity.runOnUiThread {
             runCatching {
                 val window = activity.window ?: return@runCatching
-                val bgColor = if (dark) Color.parseColor("#0F141F") else Color.parseColor("#F5F7FB")
+                val bgColor = if (dark) Color.parseColor("#24232C") else Color.parseColor("#EEF0F4")
                 window.decorView.setBackgroundColor(bgColor)
                 window.statusBarColor = Color.TRANSPARENT
                 window.navigationBarColor = Color.TRANSPARENT

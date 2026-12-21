@@ -14229,7 +14229,7 @@ body.wx-col-resizing * {
   filter: blur(68px);
 }
 
-.wx-mobile > *:not(.lg-blobs):not(.inline-modal):not(.wx-top-toast):not(.mobile-bottom-nav) {
+.wx-mobile > *:not(.lg-blobs):not(.inline-modal):not(.wx-top-toast):not(.mobile-bottom-nav):not(.image-viewer) {
   position: relative;
   z-index: 1;
 }
@@ -17281,7 +17281,7 @@ body.wx-split-dragging {
     radial-gradient(760px 460px at 104% 6%, rgba(138, 92, 199, 0.16), transparent 60%),
     radial-gradient(700px 520px at 44% 112%, rgba(24, 160, 166, 0.14), transparent 62%),
     var(--bg);
-  background-attachment: fixed;
+  background-attachment: scroll;
 }
 :root[data-glass-mode="true"] .lg-blobs { display: none; }
 /* 主要表面套玻璃材质 */
@@ -17368,12 +17368,12 @@ body.wx-split-dragging {
    只弯折边缘、中心不位移；不支持 url() backdrop-filter 时回退到下方普通 blur。 */
 @supports (backdrop-filter: url("#maam-glass-lens-dock")) {
   :root[data-glass-mode="true"][data-glass-refraction="true"] .wx-mobile .mobile-bottom-nav {
-    -webkit-backdrop-filter: url("#maam-glass-lens-dock") blur(var(--glass-blur)) saturate(0.85);
-    backdrop-filter: url("#maam-glass-lens-dock") blur(var(--glass-blur)) saturate(0.85);
+    -webkit-backdrop-filter: url("#maam-glass-lens-dock");
+    backdrop-filter: url("#maam-glass-lens-dock");
   }
   :root[data-glass-mode="true"][data-glass-refraction="true"] .wx-mobile .mobile-bottom-nav .lg-lens {
-    -webkit-backdrop-filter: url("#maam-glass-lens-pill") blur(var(--glass-blur)) saturate(0.85);
-    backdrop-filter: url("#maam-glass-lens-pill") blur(var(--glass-blur)) saturate(0.85);
+    -webkit-backdrop-filter: url("#maam-glass-lens-pill");
+    backdrop-filter: url("#maam-glass-lens-pill");
   }
 }
 
@@ -17910,3 +17910,182 @@ body.wx-split-dragging {
   border-color: color-mix(in srgb, var(--primary, #2563eb) 55%, transparent);
   color: var(--primary, #2563eb); font-weight: 600;
 }
+
+/* ===== 本批10项：分类回原位/胶囊/看图/群聊整页/背景滚动 ===== */
+/* 1+9 消息页：分类顶部横排原位、无白底无双层，文字居中；搜索框减小居中胶囊 */
+.wx-mobile .wx-chat-filter-bar.is-mobile {
+  margin: 2px 12px 6px; padding: 2px; gap: 6px;
+  background: transparent !important; border: none !important;
+  box-shadow: none !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important;
+  border-radius: 999px; flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden;
+}
+.wx-mobile .wx-chat-filter-bar.is-mobile .wx-chat-filter-pill {
+  height: 32px; padding: 0 16px; border-radius: 999px;
+  display: inline-flex; align-items: center; justify-content: center; text-align: center;
+  background: color-mix(in srgb, var(--surface) var(--glass-opacity, 4%), transparent);
+  border: 1px solid color-mix(in srgb, var(--text) 9%, transparent);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,var(--glass-hi, .28));
+  -webkit-backdrop-filter: blur(var(--glass-blur, 2.2px)) saturate(.85);
+  backdrop-filter: blur(var(--glass-blur, 2.2px)) saturate(.85);
+  color: var(--text-sub); font-size: 13px;
+}
+.wx-mobile .wx-chat-filter-bar.is-mobile .wx-chat-filter-pill.active {
+  background: color-mix(in srgb, var(--surface) calc(var(--glass-opacity, 4%) + 22%), transparent);
+  color: var(--text-main); font-weight: 650;
+}
+.wx-mobile .wx-chat-filter-bar.is-mobile[data-lg-lens-axis] > .wx-chat-filter-pill.active { background: transparent; }
+.wx-mobile .wx-chat-filter-bar.is-mobile .lg-lens,
+.wx-mobile .wx-chat-filter-bar.is-mobile .lg-lens-tail {
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) calc(var(--glass-opacity, 4%) + 22%), transparent);
+  border: 1px solid color-mix(in srgb, var(--text) 9%, transparent);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,var(--glass-hi-strong, .56)), 0 6px 18px rgba(8,14,24,.12);
+}
+.wx-mobile .wx-chat-filter-bar.is-mobile .wx-chat-filter-config-btn {
+  width: 32px; height: 32px; border-radius: 999px; flex-shrink: 0;
+  background: color-mix(in srgb, var(--surface) var(--glass-opacity, 4%), transparent);
+  border: 1px solid color-mix(in srgb, var(--text) 9%, transparent);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,var(--glass-hi, .28));
+}
+.mobile-filter-panel { display: none !important; }
+.wx-mobile .wx-mob-search-bar {
+  width: min(76%, 420px); margin: 4px auto 8px; height: 36px; border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) var(--glass-opacity, 4%), transparent);
+  border: 1px solid color-mix(in srgb, var(--text) 9%, transparent);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,var(--glass-hi, .28));
+  -webkit-backdrop-filter: blur(var(--glass-blur, 2.2px)) saturate(.85);
+  backdrop-filter: blur(var(--glass-blur, 2.2px)) saturate(.85);
+}
+.wx-mobile .mobile-search-input { text-align: center; }
+
+/* 2 单聊顶栏：图标上、昵称下居中 */
+.wx-mobile .wx-mob-direct-ident { display: flex; align-items: flex-start; width: 100%; }
+.wx-mobile .wx-mob-direct-title-col {
+  flex: 1; display: flex; flex-direction: column; align-items: center; gap: 3px; min-width: 0;
+}
+.wx-mobile .wx-mob-direct-icon { position: relative; display: inline-flex; line-height: 0; }
+.wx-mobile .wx-mob-direct-icon .cue-direct-avatar,
+.wx-mobile .wx-mob-direct-icon .cue-direct-logo,
+.wx-mobile .wx-mob-direct-icon img,
+.wx-mobile .wx-mob-direct-icon svg { width: 30px; height: 30px; border-radius: 999px; object-fit: cover; }
+.wx-mobile .wx-mob-direct-icon .wx-hdr-presence { position: absolute; right: -2px; bottom: -2px; }
+.wx-mobile .wx-mob-direct-title-col .cue-direct-name {
+  font-size: 14px; font-weight: 650; text-align: center; max-width: 100%;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.wx-mobile .wx-mob-direct-spacer { width: 32px; flex-shrink: 0; }
+.wx-mobile .wx-mob-hdr-ops { justify-content: center; flex-wrap: wrap; }
+
+/* 3 外观分组标题 */
+.appearance-group-title {
+  font-size: 12px; font-weight: 700; letter-spacing: .06em; color: var(--text-sub, var(--muted));
+  margin: 16px 2px 8px;
+}
+.appearance-group-title:first-child { margin-top: 2px; }
+
+/* 4 主页悬浮元素全圆角胶囊玻璃 */
+.wx-mobile .mobile-bottom-nav { border-radius: 999px; }
+.wx-mobile .mobile-nav-item,
+.wx-mobile .mobile-bottom-nav .lg-lens,
+.wx-mobile .mobile-bottom-nav .lg-lens-tail { border-radius: 999px; }
+.wx-mobile .mobile-im-header-actions .ghost-icon-btn,
+.wx-mobile .mobile-plus-btn, .wx-mobile .mobile-sort-btn,
+.wx-mobile .mobile-chat-back-btn, .wx-mobile .wx-hdr-btn {
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) var(--glass-opacity, 4%), transparent);
+  border: 1px solid color-mix(in srgb, var(--text) 9%, transparent);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,var(--glass-hi, .28));
+  -webkit-backdrop-filter: blur(var(--glass-blur, 2.2px)) saturate(.85);
+  backdrop-filter: blur(var(--glass-blur, 2.2px)) saturate(.85);
+}
+.wx-mobile .mobile-quick-menu { border-radius: 24px; }
+.wx-mobile .mobile-quick-item { border-radius: 999px; }
+.wx-mobile .mobile-quick-item + .mobile-quick-item { border-top: none; border-radius: 999px; }
+.wx-mobile .download-toast, .wx-mobile .wx-top-toast { border-radius: 999px; }
+.wx-mobile .group-plus-btn, .wx-mobile .direct-attach-btn { border-radius: 999px; }
+
+/* 5 群聊+面板半透模糊玻璃（约默认浓度2倍+可读基底）+ 发送/+玻璃 */
+.group-plus-panel.open {
+  border-radius: 28px;
+  background: color-mix(in srgb, var(--surface) max(18%, min(30%, calc(var(--glass-opacity, 4%) * 2 + 14%))), transparent);
+  border: 1px solid color-mix(in srgb, var(--text) 10%, transparent);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,var(--glass-hi, .28)), 0 18px 44px rgba(8,14,24,.18);
+  -webkit-backdrop-filter: blur(calc(var(--glass-blur, 2.2px) + 14px)) saturate(.85);
+  backdrop-filter: blur(calc(var(--glass-blur, 2.2px) + 14px)) saturate(.85);
+}
+.group-plus-panel .group-plus-action-icon {
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) calc(var(--glass-opacity, 4%) + 20%), transparent);
+  -webkit-backdrop-filter: blur(calc(var(--glass-blur, 2.2px) + 8px)) saturate(.85);
+  backdrop-filter: blur(calc(var(--glass-blur, 2.2px) + 8px)) saturate(.85);
+}
+.wx-mobile .group-send-btn, .wx-mobile .group-send-btn.primary, .wx-mobile #cue-direct-send-btn {
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--primary, #2563eb) 58%, transparent);
+  border: 1px solid color-mix(in srgb, var(--primary, #2563eb) 45%, rgba(255,255,255,.35));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,var(--glass-hi-strong, .56)), 0 8px 20px rgba(8,14,24,.14);
+  -webkit-backdrop-filter: blur(calc(var(--glass-blur, 2.2px) + 8px)) saturate(.85);
+  backdrop-filter: blur(calc(var(--glass-blur, 2.2px) + 8px)) saturate(.85);
+  color: #fff;
+}
+.wx-mobile .group-plus-btn, .wx-mobile #group-plus-btn, .wx-mobile .direct-attach-btn {
+  background: color-mix(in srgb, var(--surface) calc(var(--glass-opacity, 4%) + 18%), transparent);
+  border: 1px solid color-mix(in srgb, var(--text) 10%, transparent);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,var(--glass-hi, .28));
+  -webkit-backdrop-filter: blur(calc(var(--glass-blur, 2.2px) + 8px)) saturate(.85);
+  backdrop-filter: blur(calc(var(--glass-blur, 2.2px) + 8px)) saturate(.85);
+}
+
+/* 6 看图全屏层完全遮住输入栏：fixed+z最高，轻毛玻璃但不透出输入框，下滑不露 */
+.image-viewer, .wx-mobile > .image-viewer {
+  position: fixed !important; inset: 0 !important; z-index: 9999 !important;
+  width: 100%; height: 100dvh; margin: 0; border-radius: 0;
+  background: color-mix(in srgb, var(--surface, #eef0f5) calc(72% - 18% * var(--iv-fade, 0)), transparent);
+  -webkit-backdrop-filter: blur(22px) saturate(.85);
+  backdrop-filter: blur(22px) saturate(.85);
+  touch-action: none; overscroll-behavior: contain;
+}
+
+/* 7 群聊整页（非弹窗/bottom-sheet），状态栏与页面同色（theme-color 由 JS 同步） */
+.wx-mobile.mobile-group-page { height: 100dvh; }
+.wx-mobile.mobile-group-page .group-chat-stage {
+  flex: 1; min-height: 0; width: 100%; margin: 0; border-radius: 0; border: none; box-shadow: none;
+  background: transparent; display: flex; flex-direction: column;
+}
+.wx-mobile.mobile-group-page .wx-mob-group-header {
+  padding-top: calc(env(safe-area-inset-top, 0px) + 8px);
+  background: transparent; border-bottom: 1px solid color-mix(in srgb, var(--text) 8%, transparent);
+}
+.wx-mobile.mobile-group-page .group-messages { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+
+/* 10 背景图：不挡滚动、不重绘卡顿；默认不模糊，滑杆 --bg-blur */
+:root[data-has-bg-image="true"] body::before,
+:root[data-has-bg-image="true"] body::after {
+  pointer-events: none !important;
+  transform: translateZ(0);
+  will-change: transform;
+}
+:root[data-has-bg-image="true"] body::before {
+  filter: blur(var(--bg-blur, 0px));
+  /* 模糊时放大避免边缘透白，0px 时无副作用 */
+  scale: 1.06;
+}
+:root[data-has-bg-image="true"] .settings-tab-body,
+:root[data-has-bg-image="true"] .wx-mobile .inline-modal .modal-card,
+:root[data-has-bg-image="true"] .mobile-im-scroll {
+  overflow-y: auto; -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain; touch-action: pan-y;
+}
+.settings-tab-body { -webkit-overflow-scrolling: touch; overscroll-behavior: contain; touch-action: pan-y; }
+
+/* 群聊/单聊卡片统一：去 active 蓝色残留，昵称下移同设计 */
+.wx-mobile .wx-mob-chat-row.active {
+  background: var(--lg-mob-card-bg);
+  border-color: var(--glass-border);
+}
+.wx-mobile .wx-mob-chat-row { min-height: 76px; box-sizing: border-box; }
+.wx-mobile .wx-mob-chat-row .wx-chat-body {
+  display: flex; flex-direction: column; justify-content: center; gap: 3px; min-width: 0; flex: 1;
+}
+.wx-mobile .wx-mob-chat-row .wx-chat-top { margin-top: 2px; }
+.wx-mobile .mobile-im-title:empty { min-height: 1px; }
