@@ -8,6 +8,12 @@ on:
 permissions:
   contents: write
 
+# 连续推送时只保留最新一次构建，避免多个 run 同时删/建同一版本 Release 撞车
+# （2026-12-22 v0.10.2 发布步标红即此原因：run 27 与 run 20 同时 publish 同一 tag）
+concurrency:
+  group: android-glass-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   android:
     name: Android debug APK
@@ -93,5 +99,10 @@ jobs:
           open(os.path.join(tmp, "latest.json"), "w", encoding="utf-8").write(
               json.dumps(manifest, ensure_ascii=False))
           PY
-          gh release delete "$tag" --yes --cleanup-tag || true
-          gh release create "$tag" "$apk" "$RUNNER_TEMP/latest.json" --title "叠号 $version" --notes-file "$RUNNER_TEMP/release-notes.md"
+          # 同版本重发时覆盖资产与说明，不再先删后建，避免与其它 run 撞车或中途失败丢 Release
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "$apk" "$RUNNER_TEMP/latest.json" --clobber
+            gh release edit "$tag" --title "叠号 $version" --notes-file "$RUNNER_TEMP/release-notes.md"
+          else
+            gh release create "$tag" "$apk" "$RUNNER_TEMP/latest.json" --title "叠号 $version" --notes-file "$RUNNER_TEMP/release-notes.md"
+          fi
