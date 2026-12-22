@@ -14106,7 +14106,7 @@ body.wx-col-resizing * {
   filter: blur(68px);
 }
 
-.wx-mobile > *:not(.lg-blobs):not(.inline-modal):not(.wx-top-toast):not(.mobile-bottom-nav):not(.image-viewer) {
+.wx-mobile > *:not(.lg-blobs):not(.inline-modal):not(.wx-top-toast):not(.mobile-bottom-nav):not(.image-viewer):not(.settings-page) {
   position: relative;
   z-index: 1;
 }
@@ -17086,4 +17086,83 @@ button:focus, button:active, a:focus, a:active, [role="button"]:focus, [role="bu
 @media (prefers-reduced-motion: reduce) {
   .wx-mobile .wx-top-toast,
   .wx-mobile .download-toast { animation: none !important; }
+}
+
+/* 外观主题打不开修复：全屏设置页必须 fixed 覆盖全屏，
+   此前被 .wx-mobile > * 通用规则改成 relative 挤到屏幕外。 */
+.wx-mobile > .settings-page {
+  position: fixed !important;
+  inset: 0;
+  z-index: 60;
+}
+
+/* 群聊搜索框在顶栏下方，不贴状态栏；玻璃圆角 */
+.wx-mobile.mobile-group-page .chat-search-bar {
+  margin: calc(env(safe-area-inset-top, 0px) + 84px) 12px 8px;
+  border-radius: calc(22px * var(--corner-scale, 1));
+  background: color-mix(in srgb, var(--surface, #eef0f5) var(--glass-opacity, 4%), transparent);
+  border: 1px solid var(--glass-border, rgba(255,255,255,0.35));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,var(--glass-hi, 0.28));
+  backdrop-filter: blur(var(--popup-blur, 0px));
+  -webkit-backdrop-filter: blur(var(--popup-blur, 0px));
+}
+:root[data-popup-blur-zero="true"] .wx-mobile.mobile-group-page .chat-search-bar {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+/* 三个点/+ 菜单开合去卡顿：只做位移不缩放（缩放+backdrop-filter 逐帧重绘卡），
+   去 saturate 与大阴影重绘，独立合成层。 */
+.wx-mobile .group-tools-menu,
+.wx-mobile .group-chat-stage > .group-plus-menu {
+  transform: translate3d(0, -8px, 0) !important;
+  transition: transform 0.16s ease-out, visibility 0s linear 0.16s !important;
+  will-change: transform;
+  backface-visibility: hidden;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,var(--glass-hi, 0.28)) !important;
+  -webkit-backdrop-filter: blur(var(--popup-blur, 0px)) !important;
+  backdrop-filter: blur(var(--popup-blur, 0px)) !important;
+}
+.wx-mobile .group-chat-stage > .group-plus-menu {
+  transform: translate3d(0, 8px, 0) !important;
+}
+.wx-mobile .group-tools-menu.open,
+.wx-mobile .group-chat-stage > .group-plus-menu.open {
+  transform: translate3d(0, 0, 0) !important;
+  transition: transform 0.16s ease-out, visibility 0s !important;
+}
+:root[data-popup-blur-zero="true"] .wx-mobile .group-tools-menu,
+:root[data-popup-blur-zero="true"] .wx-mobile .group-plus-menu {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+/* 看图打开去闪烁：入场无动画直接显示，背景保持透明透出群聊 */
+.image-viewer.iv-enter,
+.image-viewer-img.iv-enter {
+  animation: none !important;
+  opacity: 1 !important;
+  transform: none;
+}
+
+/* 群聊聊天卡片跟随弹窗透明参数：浓度 --glass-opacity、模糊 --popup-blur */
+.group-msg .group-bubble {
+  background: color-mix(in srgb, var(--surface, #eef0f5) var(--glass-opacity, 4%), transparent) !important;
+  backdrop-filter: blur(var(--popup-blur, 0px));
+  -webkit-backdrop-filter: blur(var(--popup-blur, 0px));
+}
+:root[data-popup-blur-zero="true"] .group-msg .group-bubble {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+/* 三个点/+ 菜单内部按钮全玻璃，跟随用户浓度 */
+.group-tools-menu button,
+.group-plus-menu button,
+.group-tools-menu .btn,
+.group-plus-menu .btn {
+  background: color-mix(in srgb, var(--surface, #eef0f5) var(--glass-opacity, 4%), transparent) !important;
+  border: 1px solid var(--glass-border, rgba(255,255,255,0.35)) !important;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,var(--glass-hi, 0.28)) !important;
+  border-radius: calc(16px * var(--corner-scale, 1));
 }

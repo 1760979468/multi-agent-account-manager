@@ -9116,15 +9116,15 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                 return `
           <div class="sync-section">
             ${providerTabsHtml}
-            <div class="modal-hint">${tHtml("连接 NAS 上的 MoviePilot 账号管理插件，仅用于拉取 / 同步 / 备份 Muse 账号 Cookie；添加账号仍在 App 内完成。")}</div>
-            <input id="sync-nas-url" class="modal-input" maxlength="512" placeholder="${tHtml("NAS 地址（如 http://192.168.1.192:3003）")}" value="${escapeHtml(syncModal.nasUrlDraft)}" autocomplete="off" spellcheck="false" ${busyAny ? "disabled" : ""} />
+            ${nasLoggedIn ? `<div class="modal-hint">${tHtml("已登录 MoviePilot / NAS：{0}（{1}）· 同步与备份", syncModal.nasUserDraft || "MoviePilot", syncModal.nasUrlDraft)}</div>` : `<div class="modal-hint">${tHtml("连接 NAS 上的 MoviePilot 账号管理插件，仅用于拉取 / 同步 / 备份 Muse 账号 Cookie；添加账号仍在 App 内完成。")}</div>`}
+            ${nasLoggedIn ? "" : `<input id="sync-nas-url" class="modal-input" maxlength="512" placeholder="${tHtml("NAS 地址（如 http://192.168.1.192:3003）")}" value="${escapeHtml(syncModal.nasUrlDraft)}" autocomplete="off" spellcheck="false" ${busyAny ? "disabled" : ""} />
             <div class="sync-inline-row">
               <input id="sync-nas-user" class="modal-input" maxlength="128" placeholder="${tHtml("MoviePilot 用户名")}" value="${escapeHtml(syncModal.nasUserDraft)}" autocomplete="off" spellcheck="false" ${busyAny ? "disabled" : ""} />
               <input id="sync-nas-pass" class="modal-input" type="password" maxlength="256" placeholder="${tHtml("MoviePilot 密码")}" value="${escapeHtml(syncModal.nasPassDraft)}" autocomplete="off" ${busyAny ? "disabled" : ""} />
             </div>
-            ${syncModal.nasMfaRequired ? `<input id="sync-nas-otp" class="modal-input" maxlength="6" inputmode="numeric" placeholder="${tHtml("两步验证 6 位验证码")}" value="${escapeHtml(syncModal.nasOtpDraft)}" autocomplete="off" ${busyAny ? "disabled" : ""} />` : ""}
+            ${syncModal.nasMfaRequired ? `<input id="sync-nas-otp" class="modal-input" maxlength="6" inputmode="numeric" placeholder="${tHtml("两步验证 6 位验证码")}" value="${escapeHtml(syncModal.nasOtpDraft)}" autocomplete="off" ${busyAny ? "disabled" : ""} />` : ""}`}
             <div class="sync-ops-row">
-              <button id="sync-nas-login-btn" class="btn primary" type="button" ${busyAny ? "disabled" : ""}>${syncModal.nasBusy ? t("处理中...") : nasLoggedIn ? t("重新登录 NAS") : t("登录 NAS")}</button>
+              ${nasLoggedIn ? "" : `<button id="sync-nas-login-btn" class="btn primary" type="button" ${busyAny ? "disabled" : ""}>${syncModal.nasBusy ? t("处理中...") : t("登录 NAS")}</button>`}
               ${nasLoggedIn ? `<button id="sync-nas-pull-btn" class="btn" type="button" ${busyAny ? "disabled" : ""}>${tHtml("从 NAS 拉取同步")}</button>
               <button id="sync-nas-backup-btn" class="btn" type="button" ${busyAny ? "disabled" : ""}>${tHtml("备份到 NAS")}</button>
               <button id="sync-nas-logout-btn" class="btn danger" type="button" ${busyAny ? "disabled" : ""}>${tHtml("退出 NAS")}</button>` : ""}
@@ -23003,8 +23003,6 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       if (modal !== cur) return;
       if (status === 200 && data?.success) {
         cur.nasAccountCount = data.stats?.total ?? (Array.isArray(data.accounts) ? data.accounts.length : 0);
-      } else if (status === 401) {
-        nasFail(cur, status, data);
       }
       render();
     } catch {}
@@ -23126,33 +23124,42 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         }
         const remote: any[] = data.data?.accounts || [];
         let updated = 0;
-        let skipped = 0;
+        let created = 0;
         let failed = 0;
+        const seenEmails = new Set<string>();
         for (const ra of remote) {
           const email = String(ra?.email || "").trim().toLowerCase();
           const cookie = String(ra?.cookie || "").trim();
-          const local = state.accounts.find(
-            (a) => a.providerId === "muse" && (a.loginEmail || "").trim().toLowerCase() === email
+          if (!email || !cookie || seenEmails.has(email)) continue;
+          seenEmails.add(email);
+          const accountsNow = snapshot?.accounts ?? state.accounts;
+          const local = accountsNow.find(
+            (a) => a.providerId === "muse" && (a.loginEmail || a.alias || "").trim().toLowerCase() === email
           );
-          if (!email || !cookie || !local) {
-            skipped += 1;
-            continue;
-          }
           try {
-            snapshot = await invoke<ManagerSnapshot>("import_account_cookies", {
-              providerId: "muse",
-              uuid: local.uuid,
-              rawCookies: cookie,
-            });
-            updated += 1;
+            if (local) {
+              snapshot = await invoke<ManagerSnapshot>("import_account_cookies", {
+                providerId: "muse",
+                uuid: local.uuid,
+                rawCookies: cookie,
+              });
+              updated += 1;
+            } else {
+              snapshot = await invoke<ManagerSnapshot>("add_account", {
+                providerId: "muse",
+                alias: email,
+                rawCookies: cookie,
+              });
+              created += 1;
+            }
           } catch {
             failed += 1;
           }
         }
         cur.nasHint = t(
-          "从 NAS 拉取完成：更新 {0} 个，本地没有跳过 {1} 个{2}",
+          "从 NAS 拉取完成：更新 {0} 个，新增 {1} 个{2}",
           updated,
-          skipped,
+          created,
           failed ? t("，失败 {0} 个", failed) : ""
         );
         await nasRefreshState();
