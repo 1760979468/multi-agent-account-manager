@@ -16785,3 +16785,216 @@ button:focus, button:active, a:focus, a:active, [role="button"]:focus, [role="bu
   border-radius: 24px 24px 0 0;
   transform-origin: bottom center;
 }
+
+/* 弹窗打开闪烁修复：去掉透明度淡入（先透明后模糊的来源），
+   底色/模糊一打开就到位，只保留轻微上滑位移。 */
+.inline-modal.animate-in {
+  animation: none !important;
+}
+.wx-mobile .inline-modal.animate-in:not(.direct-fullscreen-overlay) .modal-card,
+.inline-modal.animate-in .modal-card {
+  animation: lg-sheet-up 0.24s var(--lg-ease, ease-out) !important;
+  transition: none !important;
+}
+@keyframes lg-sheet-up {
+  from { transform: translate3d(0, 18px, 0); }
+  to { transform: translate3d(0, 0, 0); }
+}
+
+/* 分组弹窗恢复原上方下拉样式（撤销底部抽屉改法），宽度收窄 */
+.wx-mobile .inline-modal.filter-cfg-overlay {
+  align-items: flex-end;
+  justify-content: flex-start;
+  padding: calc(env(safe-area-inset-top, 0px) + 58px) 12px 12px;
+}
+.wx-mobile .inline-modal.filter-cfg-overlay .filter-cfg-modal-card {
+  width: min(300px, calc(100vw - 24px));
+  max-width: min(300px, calc(100vw - 24px));
+  margin: 0;
+  border-radius: calc(24px * var(--corner-scale, 1));
+  transform-origin: top right;
+}
+
+/* 弹窗内部方框统一玻璃：行/卡片/输入框/下拉不再白底 */
+.inline-modal .modal-card .appearance-section,
+.inline-modal .modal-card .sync-section,
+.inline-modal .modal-card .setting-row,
+.inline-modal .modal-card .filter-cfg-row,
+.inline-modal .modal-card .modal-input,
+.inline-modal .modal-card select,
+.inline-modal .modal-card textarea,
+.inline-modal .modal-card .settings-tabs,
+.inline-modal .modal-card .appearance-seg,
+.inline-modal .modal-card .btn:not(.primary) {
+  background: color-mix(in srgb, var(--surface, #eef0f5) calc(var(--glass-opacity, 4%) + 10%), transparent) !important;
+  border-color: var(--glass-border, rgba(255,255,255,0.35));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,var(--glass-hi, 0.28));
+}
+
+/* 背景图不显示修复：恢复 body::before 固定图层显示（html 背景被 body 实色盖住），
+   body 改透明；设置卡片去掉 backdrop-filter（大面积实时模糊是滚动卡顿主因，
+   半透明玻璃底色保留，背景图本身已烘焙模糊）。 */
+:root[data-has-bg-image="true"] body {
+  background: transparent !important;
+}
+:root[data-has-bg-image="true"] body::before {
+  display: block !important;
+  content: "" !important;
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  background-image: var(--bg-image);
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  pointer-events: none;
+  transform: translateZ(0);
+}
+.wx-mobile .inline-modal:not(.direct-fullscreen-overlay) .settings-modal-card {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  will-change: scroll-position;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* 设置页顶部标题栏/页签改玻璃，与弹窗一致 */
+.wx-mobile .settings-modal-card .settings-mobile-head,
+.wx-mobile .settings-modal-card .settings-tabs {
+  background: color-mix(in srgb, var(--surface, #eef0f5) calc(var(--glass-opacity, 4%) + 14%), transparent) !important;
+  border-color: var(--glass-border, rgba(255,255,255,0.35));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,var(--glass-hi, 0.28));
+}
+
+/* 设置弹窗：标题去方框（无底无边框）；高度跟随内容拉伸，
+   内容多到 86dvh 停住内部滚动；贴近底部。 */
+.wx-mobile .settings-modal-card .settings-mobile-head {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+}
+.wx-mobile .inline-modal:not(.direct-fullscreen-overlay) .settings-modal-card {
+  height: auto !important;
+  max-height: 86dvh !important;
+}
+.wx-mobile .inline-modal:has(.settings-modal-card) {
+  align-items: flex-end;
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 10px);
+}
+
+/* 看图下滑退出：回弹/收掉时 transform/opacity/圆角一起平滑过渡（胶囊感） */
+.image-viewer-img {
+  will-change: transform, opacity;
+}
+.image-viewer-img.zoom-anim {
+  transition: transform 0.26s cubic-bezier(0.22, 0.9, 0.28, 1), opacity 0.26s ease, border-radius 0.26s ease !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .image-viewer-img.zoom-anim { transition: none !important; }
+}
+
+/* 透明只由用户调：弹窗底色严格用 --glass-opacity，不再私自加浓度；
+   弹窗模糊为 0 时彻底去掉 backdrop-filter，不留一层模糊。 */
+.inline-modal.modal-card,
+.inline-modal .modal-card,
+.quick-menu, .group-plus-panel, .wx-plus-menu, .slash-menu,
+.group-mention-menu, .direct-topics-popover, .wx-quota-popover,
+.wx-target-popover, .mobile-filter-panel {
+  background: color-mix(in srgb, var(--surface, #eef0f5) var(--glass-opacity, 4%), transparent) !important;
+}
+:root[data-popup-blur-zero="true"] .inline-modal .modal-card,
+:root[data-popup-blur-zero="true"] .quick-menu,
+:root[data-popup-blur-zero="true"] .group-plus-panel,
+:root[data-popup-blur-zero="true"] .wx-plus-menu,
+:root[data-popup-blur-zero="true"] .slash-menu,
+:root[data-popup-blur-zero="true"] .group-mention-menu,
+:root[data-popup-blur-zero="true"] .direct-topics-popover,
+:root[data-popup-blur-zero="true"] .wx-quota-popover,
+:root[data-popup-blur-zero="true"] .wx-target-popover,
+:root[data-popup-blur-zero="true"] .mobile-filter-panel,
+:root[data-popup-blur-zero="true"] .group-chat-topbar,
+:root[data-popup-blur-zero="true"] .composer-input-box {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* 全部弹窗（含应用设置二级弹窗：界面语音/翻译引擎等）玻璃+大圆角弧度，
+   不再长方形；内部区块同步圆角。 */
+.inline-modal .modal-card {
+  border-radius: calc(28px * var(--corner-scale, 1)) !important;
+  overflow-x: hidden;
+}
+.inline-modal .modal-card .appearance-section,
+.inline-modal .modal-card .sync-section,
+.inline-modal .modal-card .setting-row,
+.inline-modal .modal-card .modal-input,
+.inline-modal .modal-card select,
+.inline-modal .modal-card textarea {
+  border-radius: calc(18px * var(--corner-scale, 1)) !important;
+}
+
+/* 群聊消息卡片恢复半透明玻璃，跟随用户调的浓度，不全白 */
+.group-msg .group-msg-main,
+.group-msg .group-msg-text {
+  background: color-mix(in srgb, var(--surface, #eef0f5) calc(var(--glass-opacity, 4%) + 22%), transparent) !important;
+  border: 1px solid var(--glass-border, rgba(255,255,255,0.35));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,var(--glass-hi, 0.28));
+  border-radius: calc(20px * var(--corner-scale, 1));
+}
+
+/* 群聊顶栏圆角弧度 + 三个点菜单右侧下方悬浮弹窗（去闪烁）+ 群聊字体可调 */
+.wx-mobile.mobile-group-page .wx-mob-group-header {
+  top: calc(env(safe-area-inset-top, 0px) + 6px);
+  left: 10px;
+  right: 10px;
+  padding-top: 8px;
+  border: 1px solid var(--glass-border, rgba(255,255,255,0.35));
+  border-radius: calc(26px * var(--corner-scale, 1));
+  overflow: visible;
+}
+.wx-mobile .wx-mob-group-tools-drawer {
+  position: absolute;
+  top: calc(env(safe-area-inset-top, 0px) + 76px);
+  right: 10px;
+  z-index: 70;
+  width: min(320px, calc(100vw - 20px));
+  max-height: calc(100dvh - env(safe-area-inset-top, 0px) - 120px);
+  overflow-y: auto;
+  padding: 14px;
+  border: 1px solid var(--glass-border, rgba(255,255,255,0.35));
+  border-radius: calc(26px * var(--corner-scale, 1));
+  background: color-mix(in srgb, var(--surface, #eef0f5) var(--glass-opacity, 4%), transparent);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,var(--glass-hi, 0.28)), 0 18px 44px rgba(8,14,24,0.18);
+  -webkit-backdrop-filter: blur(var(--popup-blur, 0px)) saturate(0.9);
+  backdrop-filter: blur(var(--popup-blur, 0px)) saturate(0.9);
+  /* 去闪烁：无透明度淡入，底色/模糊直接到位，只轻微下滑位移 */
+  animation: group-tools-slide-in 0.2s ease-out;
+  transform-origin: top right;
+}
+:root[data-popup-blur-zero="true"] .wx-mobile .wx-mob-group-tools-drawer {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+@keyframes group-tools-slide-in {
+  from { transform: translate3d(0, -10px, 0); }
+  to { transform: translate3d(0, 0, 0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wx-mobile .wx-mob-group-tools-drawer { animation: none; }
+}
+.group-font-size-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: calc(18px * var(--corner-scale, 1));
+  background: color-mix(in srgb, var(--surface, #eef0f5) calc(var(--glass-opacity, 4%) + 10%), transparent);
+  border: 1px solid var(--glass-border, rgba(255,255,255,0.35));
+}
+.group-font-size-label { flex: 1; font-size: 13px; }
+.group-font-size-val { min-width: 42px; text-align: center; font-size: 13px; }
+.group-font-btn { min-width: 44px; height: 30px; border-radius: 999px !important; }
+/* 群聊字体只影响消息正文 */
+.group-msg .group-msg-text {
+  font-size: var(--group-font-size, 14px);
+}

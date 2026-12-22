@@ -2445,6 +2445,65 @@ async fn export_muse_cookies_for_nas(
   mgr.export_muse_cookies_for_nas(&app).await
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct NasHttpResponse {
+  status: u16,
+  headers: std::collections::HashMap<String, String>,
+  body: String,
+}
+
+/// NAS MoviePilot 请求走原生 HTTP，绕开 WebView 跨域/CORS 与
+/// cleartext 拦截（域名反代、内网 http 都可用）。仅账号管理页。
+#[tauri::command]
+async fn nas_http_request(
+  webview: tauri::Webview,
+  method: String,
+  url: String,
+  headers: Option<std::collections::HashMap<String, String>>,
+  body: Option<String>,
+) -> Result<NasHttpResponse, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以请求 NAS".to_string());
+  }
+  let client = platform::new_reqwest_client_builder()
+    .connect_timeout(std::time::Duration::from_secs(10))
+    .timeout(std::time::Duration::from_secs(30))
+    .build()
+    .map_err(|e| format!("初始化 NAS 请求客户端失败: {e}"))?;
+  let verb = reqwest::Method::from_bytes(method.trim().to_ascii_uppercase().as_bytes())
+    .map_err(|_| format!("不支持的请求方法: {method}"))?;
+  let mut req = client.request(verb, url.trim());
+  if let Some(map) = headers {
+    for (k, v) in map {
+      req = req.header(k, v);
+    }
+  }
+  if let Some(text) = body {
+    req = req.body(text);
+  }
+  let resp = req
+    .send()
+    .await
+    .map_err(|e| format!("NAS 请求失败: {e}"))?;
+  let status = resp.status().as_u16();
+  let mut out_headers = std::collections::HashMap::new();
+  for name in ["x-mfa-required", "retry-after", "content-type"] {
+    if let Some(v) = resp.headers().get(name).and_then(|v| v.to_str().ok()) {
+      out_headers.insert(name.to_string(), v.to_string());
+    }
+  }
+  let text = resp
+    .text()
+    .await
+    .map_err(|e| format!("读取 NAS 响应失败: {e}"))?;
+  Ok(NasHttpResponse {
+    status,
+    headers: out_headers,
+    body: text,
+  })
+}
+
 #[tauri::command]
 async fn import_sync_bundle(
   app: AppHandle,
@@ -4229,6 +4288,7 @@ pub fn run() {
       open_external_url,
       export_sync_bundle,
       export_muse_cookies_for_nas,
+      nas_http_request,
       import_sync_bundle,
       start_lan_sync_share,
       start_relay_sync_share,

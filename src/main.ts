@@ -2952,6 +2952,7 @@ function applyAppearance(): void {
   rootEl.style.setProperty("--accent", appearanceConfig.accent);
   rootEl.style.setProperty("--glass-blur", `${appearanceConfig.glassBlurPx}px`);
   rootEl.style.setProperty("--popup-blur", `${appearanceConfig.popupBlurPx}px`);
+  rootEl.dataset.popupBlurZero = appearanceConfig.popupBlurPx <= 0 ? "true" : "false";
   rootEl.dataset.glassMode = appearanceConfig.glassMode ? "true" : "false";
   rootEl.style.setProperty("--glass-hi", (appearanceConfig.glassHi / 100).toFixed(2));
   rootEl.style.setProperty(
@@ -3145,6 +3146,17 @@ let mobileQuickMenuOpen = false;
 let mobileContactQuery = "";
 let mobileMessagesQuery = "";
 let mobileGroupToolsOpen = false;
+const GROUP_FONT_SIZE_KEY = "maam_group_font_size_v1";
+let groupFontSizePx = (() => {
+  try {
+    const v = Number(localStorage.getItem(GROUP_FONT_SIZE_KEY));
+    return Number.isFinite(v) && v >= 13 && v <= 22 ? Math.round(v) : 14;
+  } catch { return 14; }
+})();
+function applyGroupFontSize(): void {
+  document.documentElement.style.setProperty("--group-font-size", `${groupFontSizePx}px`);
+}
+applyGroupFontSize();
 const MOBILE_COLLAPSED_GROUPS_KEY = "maam.mobile.collapsedGroups";
 const DESKTOP_COLLAPSED_GROUPS_KEY = "maam.desktop.collapsedGroups";
 const DESKTOP_PINNED_IDS_KEY = "maam.desktop.pinnedIds";
@@ -4254,6 +4266,7 @@ function modalOverlayClass(): string {
 const groupDrafts: Record<string, string> = {};
 let groupPlusPanelOpen = false;
 let groupPlusPanelAnimate = false; // 仅打开那一次播入场动画，后续 render（流式/切回前台）不重播
+let groupPlusOutsideCloseBound = false; // + 弹窗点周边关闭的全局监听只注册一次
 function shouldSkipForegroundRerender(): boolean {
   if (groupPlusPanelOpen) return true;
   if (document.querySelector(".image-viewer")) return true;
@@ -16881,6 +16894,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
           <button id="mobile-group-tools-toggle-btn" class="wx-hdr-btn icon-only ${mobileGroupToolsOpen ? "active" : ""}" type="button" title="${tHtml("群成员与工具")}">${ICON_MORE_DOTS}</button>
         </div>
       </div>
+    </div>
       ${
         mobileGroupToolsOpen
           ? `
@@ -16920,6 +16934,12 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
               )
               .join("")}
           </div>
+          <div class="group-font-size-row">
+            <span class="group-font-size-label">${tHtml("字体")}</span>
+            <button class="btn group-font-btn" data-group-font-delta="-1" type="button" aria-label="${tHtml("减小群聊字体")}">A-</button>
+            <span class="group-font-size-val" id="group-font-size-val">${groupFontSizePx}px</span>
+            <button class="btn group-font-btn" data-group-font-delta="1" type="button" aria-label="${tHtml("加大群聊字体")}">A+</button>
+          </div>
           <div class="group-header-actions wx-mob-group-ops">
             ${
               newTopicConfirmGroupId === activeGroup.id
@@ -16945,7 +16965,6 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
       `
           : ""
       }
-    </div>
   `;
 
   return `
@@ -18139,6 +18158,26 @@ function currentGroupGalleryForViewer(
   return hit ? { items } : null;
 }
 
+// 看图预加载相邻图：滑到下一张时 blob 已缓存+已解码，不再等一秒才显示
+function preloadAdjacentGalleryImages(mp: { localPath?: string | null; url?: string }): void {
+  const gallery = currentGroupGalleryForViewer(mp as never);
+  if (!gallery) return;
+  const idx = gallery.items.findIndex(
+    (g) => (mp.localPath && g.localPath === mp.localPath) || (mp.url && g.url === mp.url)
+  );
+  if (idx < 0) return;
+  for (const item of [gallery.items[idx - 1], gallery.items[idx + 1]]) {
+    if (!item) continue;
+    if (item.localPath && !mediaObjectUrlCache.has(item.localPath)) {
+      void getOrCreateMediaBlobUrl(item.localPath)
+        .then((url) => { const im = new Image(); im.src = url; void im.decode().catch(() => {}); })
+        .catch(() => {});
+    } else if (item.url) {
+      const im = new Image(); im.src = item.url; void im.decode().catch(() => {});
+    }
+  }
+}
+
 let imageViewerNavBusy = false;
 async function navigateImageViewer(dir: 1 | -1): Promise<void> {
   if (imageViewerNavBusy || modal.kind !== "media-preview") return;
@@ -18164,6 +18203,7 @@ async function navigateImageViewer(dir: 1 | -1): Promise<void> {
     mp.loading = Boolean(next.localPath && !mp.loadedBlobUrl && !next.url);
     imageViewerSlideInDir = dir;
     render();
+    preloadAdjacentGalleryImages(mp);
     if (next.localPath && !mp.loadedBlobUrl) {
       try {
         const blobUrl = await getOrCreateMediaBlobUrl(next.localPath);
@@ -18192,6 +18232,7 @@ function bindImageViewerGestures(): void {
   const viewer = document.querySelector<HTMLElement>(".image-viewer");
   const img = document.querySelector<HTMLImageElement>("#image-viewer-img");
   if (!viewer || !img) return;
+  if (modal.kind === "media-preview") preloadAdjacentGalleryImages(modal);
   let scale = 1, tx = 0, ty = 0;
   const pointers = new Map<number, { x: number; y: number }>();
   let pinchDist = 0, pinchScale = 1, lastTap = 0;
@@ -18215,8 +18256,9 @@ function bindImageViewerGestures(): void {
   const snapBack = () => {
     img.classList.add("zoom-anim");
     img.style.opacity = "1";
+    img.style.borderRadius = "";
     tx = 0; ty = 0; apply(); setDragFade(0);
-    window.setTimeout(() => img.classList.remove("zoom-anim"), 220);
+    window.setTimeout(() => img.classList.remove("zoom-anim"), 260);
   };
   if (imageViewerSlideInDir !== 0) {
     // 切图后新图直接从对侧滑入：只平移，不渐变、不缩放
@@ -18291,9 +18333,13 @@ function bindImageViewerGestures(): void {
     if (dragAxis === "y") {
       // 下滑跟随：位移 + 缩小 + 背景淡出；上滑只给轻微阻尼
       const dy = dragDY > 0 ? dragDY : dragDY * 0.25;
-      const shrink = 1 - Math.min(Math.max(dragDY, 0) / 900, 0.22);
+      const progress = Math.max(0, Math.min(1, dragDY / 320));
+      const shrink = 1 - progress * 0.38;
+      img.classList.remove("zoom-anim");
       img.style.transform = `translate(0px, ${dy}px) scale(${shrink})`;
-      setDragFade(Math.max(dragDY, 0) / 320);
+      img.style.opacity = String(1 - progress * 0.55);
+      img.style.borderRadius = `${Math.round(progress * 999)}px`;
+      setDragFade(progress);
     } else if (dragAxis === "x") {
       img.style.transform = `translate(${dragDX}px, 0px) scale(1)`;
     }
@@ -18314,10 +18360,11 @@ function bindImageViewerGestures(): void {
       const shouldClose = dragDY > 110 || (dragDY > 36 && velY > 0.55);
       if (shouldClose) {
         img.classList.add("zoom-anim");
-        img.style.transform = `translate(0px, ${Math.max(dragDY, 160)}px) scale(0.88)`;
+        img.style.transform = `translate(0px, ${Math.max(dragDY + 120, 280)}px) scale(0.5)`;
+        img.style.borderRadius = "999px";
         img.style.opacity = "0";
         setDragFade(1);
-        window.setTimeout(() => void closeCurrentModal(), 170);
+        window.setTimeout(() => void closeCurrentModal(), 240);
       } else {
         snapBack();
       }
@@ -20029,6 +20076,18 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     rerenderPreservingScroll();
   });
 
+  document.querySelectorAll<HTMLElement>("[data-group-font-delta]").forEach((btn) => {
+    btn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      const delta = Number(btn.dataset.groupFontDelta || 0);
+      groupFontSizePx = Math.max(13, Math.min(22, groupFontSizePx + delta));
+      try { localStorage.setItem(GROUP_FONT_SIZE_KEY, String(groupFontSizePx)); } catch {}
+      applyGroupFontSize();
+      const valEl = document.querySelector("#group-font-size-val");
+      if (valEl) valEl.textContent = `${groupFontSizePx}px`;
+    });
+  });
+
   document.querySelectorAll<HTMLElement>("[data-provider]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const nextId = btn.dataset.provider as ProviderId;
@@ -21081,6 +21140,21 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     }
   };
 
+  if (!groupPlusOutsideCloseBound) {
+    groupPlusOutsideCloseBound = true;
+    document.addEventListener("pointerdown", (ev) => {
+      if (!groupPlusPanelOpen) return;
+      const target = ev.target as HTMLElement | null;
+      if (!target) return;
+      if (target.closest(".group-plus-panel") || target.closest("#group-plus-btn")) return;
+      groupPlusPanelOpen = false;
+      groupPlusPanelAnimate = false;
+      const suppress = (cev: Event) => { cev.preventDefault(); cev.stopPropagation(); };
+      document.addEventListener("click", suppress, { capture: true, once: true });
+      window.setTimeout(() => document.removeEventListener("click", suppress, true), 400);
+      render();
+    }, true);
+  }
   document.querySelector("#group-plus-btn")?.addEventListener("click", () => {
     groupPlusPanelOpen = !groupPlusPanelOpen;
     groupPlusPanelAnimate = groupPlusPanelOpen;
@@ -22498,8 +22572,26 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
 
 
   // ===== NAS MoviePilot 同步/备份（仅拉取/同步/备份，不添加账号）=====
-  const nasBase = (cur: Extract<typeof modal, { kind: "sync" }>) =>
-    cur.nasUrlDraft.trim().replace(/\/+$/, "");
+  const nasBase = (cur: Extract<typeof modal, { kind: "sync" }>) => {
+    let base = cur.nasUrlDraft.trim().replace(/\/+$/, "");
+    if (base && !/^https?:\/\//i.test(base)) base = `https://${base}`;
+    return base;
+  };
+  // NAS 请求走原生 HTTP 命令，绕开 WebView 跨域/CORS 与 cleartext 拦截
+  const nasFetch = async (
+    url: string,
+    init?: { method?: string; headers?: Record<string, string>; body?: string }
+  ): Promise<{ status: number; data: any; headers: Map<string, string> }> => {
+    const resp = await invoke<{ status: number; headers: Record<string, string>; body: string }>(
+      "nas_http_request",
+      { method: init?.method || "GET", url, headers: init?.headers || {}, body: init?.body ?? null }
+    );
+    let data: any = null;
+    try { data = JSON.parse(resp.body); } catch {}
+    const headers = new Map<string, string>();
+    for (const [k, v] of Object.entries(resp.headers || {})) headers.set(k.toLowerCase(), v);
+    return { status: resp.status, data, headers };
+  };
   const nasSave = (cur: Extract<typeof modal, { kind: "sync" }>) => {
     try {
       localStorage.setItem(
@@ -22511,19 +22603,16 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   const nasApi = async (
     cur: Extract<typeof modal, { kind: "sync" }>,
     path: string,
-    init?: RequestInit
-  ): Promise<{ status: number; data: any; headers: Headers }> => {
-    const resp = await fetch(`${nasBase(cur)}${path}`, {
-      ...init,
+    init?: { method?: string; headers?: Record<string, string>; body?: string }
+  ): Promise<{ status: number; data: any; headers: Map<string, string> }> =>
+    nasFetch(`${nasBase(cur)}${path}`, {
+      method: init?.method,
+      body: init?.body,
       headers: {
         ...(init?.headers || {}),
         ...(cur.nasToken ? { Authorization: `Bearer ${cur.nasToken}` } : {}),
       },
     });
-    let data: any = null;
-    try { data = await resp.json(); } catch {}
-    return { status: resp.status, data, headers: resp.headers };
-  };
   const nasFail = (cur: Extract<typeof modal, { kind: "sync" }>, status: number, data: any) => {
     if (status === 401) {
       cur.nasToken = "";
@@ -22601,13 +22690,12 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         if (cur.nasMfaRequired && cur.nasOtpDraft.trim()) {
           form.set("otp_password", cur.nasOtpDraft.trim());
         }
-        const resp = await fetch(`${nasBase(cur)}/api/v1/login/access-token`, {
+        const resp = await nasFetch(`${nasBase(cur)}/api/v1/login/access-token`, {
           method: "POST",
           headers: { "Content-Type": "application/x-www-form-urlencoded" },
           body: form.toString(),
         });
-        let data: any = null;
-        try { data = await resp.json(); } catch {}
+        const data: any = resp.data;
         if (resp.status === 200 && data?.access_token) {
           cur.nasToken = data.access_token;
           cur.nasPassDraft = "";
@@ -22616,11 +22704,11 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           nasSave(cur);
           cur.nasHint = t("NAS 登录成功");
           await nasRefreshState();
-        } else if (resp.status === 401 && resp.headers.get("X-MFA-Required") === "true") {
+        } else if (resp.status === 401 && resp.headers.get("x-mfa-required") === "true") {
           cur.nasMfaRequired = true;
           cur.nasHint = data?.message || t("需要两步验证，请输入 6 位验证码后再次登录");
         } else if (resp.status === 429) {
-          const retry = resp.headers.get("Retry-After");
+          const retry = resp.headers.get("retry-after");
           cur.nasHint = retry
             ? t("登录尝试过于频繁，请 {0} 秒后重试", retry)
             : t("登录尝试过于频繁，请稍后重试");
