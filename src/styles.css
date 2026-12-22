@@ -16634,3 +16634,26 @@ button:focus, button:active, a:focus, a:active, [role="button"]:focus, [role="bu
   -webkit-backdrop-filter: blur(var(--popup-blur, 24px)) saturate(0.9) !important;
   backdrop-filter: blur(var(--popup-blur, 24px)) saturate(0.9) !important;
 }
+
+/* 设置页滑不动二次修复：去掉 content-visibility（离屏区块按 160px
+   估高会把滚动总高算小，内容被裁且滑不动）；背景层收回全屏尺寸、
+   去掉常驻 will-change；设置卡只让 tab-body 一个滚动容器。 */
+.wx-mobile .settings-modal-card .settings-tab-body > * {
+  content-visibility: visible;
+  contain-intrinsic-size: none;
+}
+:root[data-has-bg-image="true"] body::before {
+  inset: 0;
+  will-change: auto;
+}
+.wx-mobile .inline-modal:not(.direct-fullscreen-overlay) .settings-modal-card {
+  overflow: hidden !important;
+}
+.settings-modal-card .settings-tab-body {
+  overflow-y: auto !important;
+  margin-right: 0;
+  scrollbar-gutter: auto;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+  overscroll-behavior: contain;
+}
