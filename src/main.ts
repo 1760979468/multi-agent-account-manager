@@ -2568,6 +2568,7 @@ const DEFAULT_APPEARANCE: AppearanceConfig = {
   bgImageKind: "none",
   bgAnimeCategories: BG_ANIME_CATEGORIES.map((c) => c.value),
   bgBlurPx: 0,
+  popupBlurPx: 24,
 };
 
 function loadAppearanceConfig(): AppearanceConfig {
@@ -2604,6 +2605,7 @@ function loadAppearanceConfig(): AppearanceConfig {
           ? parsed.bgImageKind
           : "none",
       bgBlurPx: clampNum(parsed.bgBlurPx, 0, 20, DEFAULT_APPEARANCE.bgBlurPx),
+      popupBlurPx: clampNum(parsed.popupBlurPx, 0, 40, DEFAULT_APPEARANCE.popupBlurPx),
       bgAnimeCategories: (() => {
         const valid = new Set(BG_ANIME_CATEGORIES.map((c) => c.value));
         const raw = (parsed as { bgAnimeCategories?: unknown; bgAnimeCategory?: unknown }).bgAnimeCategories;
@@ -2940,6 +2942,7 @@ function applyAppearance(): void {
   rootEl.style.setProperty("--primary-soft", hexToRgba(appearanceConfig.accent, 0.14));
   rootEl.style.setProperty("--accent", appearanceConfig.accent);
   rootEl.style.setProperty("--glass-blur", `${appearanceConfig.glassBlurPx}px`);
+  rootEl.style.setProperty("--popup-blur", `${appearanceConfig.popupBlurPx}px`);
   rootEl.dataset.glassMode = appearanceConfig.glassMode ? "true" : "false";
   rootEl.style.setProperty("--glass-hi", (appearanceConfig.glassHi / 100).toFixed(2));
   rootEl.style.setProperty(
@@ -2981,6 +2984,7 @@ function updateAppearanceConfig(patch: Partial<AppearanceConfig>, rerender = tru
       Math.min(200, Number(patch.glassRefraction ?? appearanceConfig.glassRefraction))
     ),
     bgBlurPx: Math.max(0, Math.min(20, Number(patch.bgBlurPx ?? appearanceConfig.bgBlurPx))),
+    popupBlurPx: Math.max(0, Math.min(40, Number(patch.popupBlurPx ?? appearanceConfig.popupBlurPx))),
   };
   try {
     localStorage.setItem(APPEARANCE_STORAGE_KEY, JSON.stringify(appearanceConfig));
@@ -9914,6 +9918,13 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           <div class="notify-sound-controls">
             <input id="appearance-glass-refraction-slider" class="notify-volume-slider" type="range" min="0" max="200" step="1" value="${appearanceConfig.glassRefraction}" ${appearanceConfig.glassMode ? "" : "disabled"} />
             <span id="appearance-glass-refraction-val" class="notify-volume-pct">${appearanceConfig.glassRefraction}</span>
+          </div>
+        </div>
+        <div class="notify-sound-row">
+          <span class="notify-sound-label">${tHtml("弹窗模糊")}</span>
+          <div class="notify-sound-controls">
+            <input id="appearance-popup-blur-slider" class="notify-volume-slider" type="range" min="0" max="40" step="1" value="${appearanceConfig.popupBlurPx}" ${appearanceConfig.glassMode ? "" : "disabled"} />
+            <span id="appearance-popup-blur-val" class="notify-volume-pct">${appearanceConfig.popupBlurPx}px</span>
           </div>
         </div>
       </div>
@@ -19050,7 +19061,6 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     let active = false;
     let cancelled = false;
     let startX = 0;
-    let pointerId = -1;
     // 槽位（内容坐标，含 scrollLeft 换算，横向滚动容器内坐标正确）
     let slots: { el: HTMLElement; left: number; width: number }[] = [];
     let gap = 6;
@@ -19103,7 +19113,10 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       window.setTimeout(() => {
         if (commit) {
           const visibleIds = provisionalOrder().map((s) => s.el.dataset.chatFilter || "").filter(Boolean);
-          const rest = chatFilterPrefs.order.filter((id) => !visibleIds.includes(id));
+          // 与右上角齿轮弹窗共用同一份完整顺序：未显示标签按当前全量顺序排在后面
+          const rest = buildAllChatPlatformFilterPills(state)
+            .map((pl) => pl.id)
+            .filter((id) => id !== "all" && !visibleIds.includes(id));
           saveChatFilterPrefs({ order: [...visibleIds, ...rest], hidden: chatFilterPrefs.hidden });
           cleanup();
           rerenderPreservingScroll();
@@ -19131,11 +19144,10 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       const nextIdx = others.filter((s) => s.left + s.width / 2 < center).length;
       if (nextIdx !== targetIdx) { targetIdx = nextIdx; applyShifts(); }
     };
-    pill.addEventListener("pointerdown", (ev) => {
-      if (ev.pointerType === "mouse" && ev.button !== 0) return;
+    const beginPress = (clientX: number, clientY: number) => {
       cancelled = false;
-      startX = ev.clientX;
-      pointerId = ev.pointerId;
+      startX = clientX;
+      lastClientX = clientX;
       clearTimer();
       timer = window.setTimeout(() => {
         timer = null;
@@ -19150,26 +19162,48 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         const self = slots.find((s) => s.el === pill);
         if (!self) return;
         targetIdx = slots.indexOf(self);
-        grabDx = contentX(startX) - self.left;
+        grabDx = contentX(lastClientX) - self.left;
         active = true;
         pill.classList.add("pill-dragging");
         bar.classList.add("pill-drag-active");
-        try { pill.setPointerCapture(pointerId); } catch {}
         try { navigator.vibrate?.(15); } catch {}
-        moveDrag(lastClientX || startX);
-      }, 350);
+        moveDrag(lastClientX);
+      }, 300);
+      void clientY;
+    };
+    const movePress = (clientX: number): boolean => {
+      lastClientX = clientX;
+      if (!active) {
+        if (Math.abs(clientX - startX) > 8) { cancelled = true; clearTimer(); }
+        return false;
+      }
+      moveDrag(clientX);
+      return true;
+    };
+    // 触摸：必须用 touch 事件 + 非 passive，横向滚动容器否则会抢手势发 pointercancel，
+    // 长按拖动永远起不来。长按成立后 preventDefault 阻止容器滚动，胶囊跟手。
+    pill.addEventListener("touchstart", (ev) => {
+      if (ev.touches.length !== 1) return;
+      beginPress(ev.touches[0].clientX, ev.touches[0].clientY);
+    }, { passive: true });
+    pill.addEventListener("touchmove", (ev) => {
+      if (ev.touches.length !== 1) return;
+      if (movePress(ev.touches[0].clientX)) ev.preventDefault();
+    }, { passive: false });
+    pill.addEventListener("touchend", () => { clearTimer(); finish(true); }, { passive: true });
+    pill.addEventListener("touchcancel", () => { cancelled = true; clearTimer(); finish(false); }, { passive: true });
+    // 鼠标/笔：pointer 事件（触摸已由上面处理，避免重复触发）
+    pill.addEventListener("pointerdown", (ev) => {
+      if (ev.pointerType === "touch") return;
+      if (ev.pointerType === "mouse" && ev.button !== 0) return;
+      beginPress(ev.clientX, ev.clientY);
     });
     pill.addEventListener("pointermove", (ev) => {
-      lastClientX = ev.clientX;
-      if (!active) {
-        if (Math.abs(ev.clientX - startX) > 8) { cancelled = true; clearTimer(); }
-        return;
-      }
-      ev.preventDefault();
-      moveDrag(ev.clientX);
+      if (ev.pointerType === "touch") return;
+      if (movePress(ev.clientX)) ev.preventDefault();
     });
-    pill.addEventListener("pointerup", () => finish(true));
-    pill.addEventListener("pointercancel", () => { cancelled = true; finish(false); });
+    pill.addEventListener("pointerup", (ev) => { if (ev.pointerType !== "touch") { clearTimer(); finish(true); } });
+    pill.addEventListener("pointercancel", (ev) => { if (ev.pointerType !== "touch") { cancelled = true; clearTimer(); finish(false); } });
     pill.addEventListener("contextmenu", (ev) => ev.preventDefault());
   });
 
@@ -28977,6 +29011,12 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     const valEl = document.querySelector("#appearance-glass-refraction-val");
     if (valEl) valEl.textContent = `${val}`;
     updateAppearanceConfig({ glassRefraction: val }, false);
+  });
+  document.querySelector<HTMLInputElement>("#appearance-popup-blur-slider")?.addEventListener("input", (ev) => {
+    const val = Number((ev.currentTarget as HTMLInputElement).value);
+    const valEl = document.querySelector("#appearance-popup-blur-val");
+    if (valEl) valEl.textContent = `${val}px`;
+    updateAppearanceConfig({ popupBlurPx: val }, false);
   });
 
   document.querySelector<HTMLInputElement>("#appearance-bg-blur-slider")?.addEventListener("input", (ev) => {

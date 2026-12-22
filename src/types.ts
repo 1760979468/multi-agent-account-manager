@@ -375,6 +375,8 @@ export interface AppearanceConfig {
   bgAnimeCategories: string[];
   /** 背景图模糊 0-20px，默认 0（不模糊） */
   bgBlurPx: number;
+  /** 弹窗模糊 0-40px，默认 24（只控制弹窗 backdrop blur） */
+  popupBlurPx: number;
 }
 
 export interface AiReplyNotificationPayload {

@@ -16604,3 +16604,33 @@ button:focus, button:active, a:focus, a:active, [role="button"]:focus, [role="bu
   content-visibility: auto;
   contain-intrinsic-size: auto 160px;
 }
+
+/* 分组长按排序修复 + 齿轮弹窗模糊玻璃（文字清晰） */
+.wx-mobile .wx-chat-filter-bar.is-mobile .wx-chat-filter-pill {
+  -webkit-user-drag: none;
+}
+.wx-mobile .inline-modal.filter-cfg-overlay .filter-cfg-modal-card {
+  background: color-mix(in srgb, var(--surface, #eef0f5) 62%, transparent) !important;
+  -webkit-backdrop-filter: blur(24px) saturate(0.9) !important;
+  backdrop-filter: blur(24px) saturate(0.9) !important;
+}
+.filter-cfg-overlay .filter-cfg-row {
+  background: color-mix(in srgb, var(--surface, #eef0f5) 55%, transparent);
+}
+
+/* 弹窗模糊滑杆（--popup-blur，默认24px）：只控制弹窗 backdrop blur，
+   齿轮弹窗/+面板/菜单/设置等弹窗统一走此变量，其他玻璃参数不变 */
+.inline-modal .modal-card,
+.wx-mobile .inline-modal.filter-cfg-overlay .filter-cfg-modal-card,
+.wx-mobile .mobile-quick-menu,
+.group-plus-panel.open,
+.wx-plus-menu,
+.slash-menu,
+.group-mention-menu,
+.direct-topics-popover,
+.wx-quota-popover,
+.wx-target-popover,
+.mobile-filter-panel {
+  -webkit-backdrop-filter: blur(var(--popup-blur, 24px)) saturate(0.9) !important;
+  backdrop-filter: blur(var(--popup-blur, 24px)) saturate(0.9) !important;
+}
