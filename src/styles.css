@@ -16657,3 +16657,36 @@ button:focus, button:active, a:focus, a:active, [role="button"]:focus, [role="bu
   touch-action: pan-y;
   overscroll-behavior: contain;
 }
+
+/* 群聊顶栏与下方输入框同材质：底色/描边/阴影/饱和度完全一致，
+   模糊量仍跟随「弹窗模糊」滑杆（--popup-blur）。此前顶栏底色更浓
+   （玻璃浓度+16%）、饱和度 0.85，看着比输入框更闷更白。 */
+.wx-mobile .wx-mob-group-header,
+.wx-mobile.mobile-group-page .wx-mob-group-header,
+:root.ios-kb-open .wx-mobile .wx-mob-group-header {
+  background: var(--glass-surface);
+  border-bottom: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow);
+  -webkit-backdrop-filter: blur(var(--popup-blur, 24px)) saturate(170%) !important;
+  backdrop-filter: blur(var(--popup-blur, 24px)) saturate(170%) !important;
+}
+
+/* 设置页滑不动三次修复：卡片改普通块级滚动容器（不再 flex 列滚动，
+   Android WebView 对 flex 滚动容器+玻璃合成层组合容易失效）；
+   内层自然高度；滑杆等控件明确 pan-y，手指落在控件上也能上下滑。 */
+.wx-mobile .inline-modal:not(.direct-fullscreen-overlay) .settings-modal-card {
+  display: block !important;
+  height: 86dvh; max-height: 86dvh;
+  overflow-y: auto !important; overflow-x: hidden !important;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain; touch-action: pan-y;
+}
+.wx-mobile .settings-modal-card .settings-tab-body {
+  display: block !important;
+  flex: none !important; min-height: 0;
+  overflow: visible !important; touch-action: pan-y;
+}
+.wx-mobile .settings-modal-card .settings-tab-body > * { margin-bottom: 11px; }
+.wx-mobile .settings-modal-card input[type="range"],
+.wx-mobile .settings-modal-card select,
+.wx-mobile .settings-modal-card button { touch-action: pan-y; }

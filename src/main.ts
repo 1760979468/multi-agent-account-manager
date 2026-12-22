@@ -9814,6 +9814,37 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     `;
 
     const appearanceTabHtml = `
+      <div class="appearance-group-title">${tHtml("背景图")}</div>
+      <div class="appearance-section">
+        <div>
+          <div class="appearance-title">${tHtml("背景图")}</div>
+          <div class="appearance-sub">${tHtml("全局背景原样显示，玻璃表面会透出图片；模糊用下方滑杆调")}</div>
+        </div>
+        ${appearanceConfig.bgImageKind !== "none" && bgImageDataUrl ? `<div class="appearance-bg-preview" style="background-image:url('${bgImageDataUrl}')"></div>` : ""}
+        <div class="notify-sound-row">
+          <span class="notify-sound-label">${tHtml("背景模糊")}</span>
+          <div class="notify-sound-controls">
+            <input id="appearance-bg-blur-slider" class="notify-volume-slider" type="range" min="0" max="20" step="0.5" value="${appearanceConfig.bgBlurPx}" />
+            <span id="appearance-bg-blur-val" class="notify-volume-pct">${appearanceConfig.bgBlurPx}px</span>
+          </div>
+        </div>
+        <div class="appearance-bg-actions">
+          <label class="btn" style="cursor:pointer;">
+            ${tHtml("选择自己的图片")}
+            <input id="appearance-bg-file" type="file" accept="image/*" style="display:none;" />
+          </label>
+          <div class="appearance-bg-cats" role="group" aria-label="${tHtml("二次元分类（可多选）")}">
+            ${BG_ANIME_CATEGORIES.map((c) => {
+              const on = appearanceConfig.bgAnimeCategories.includes(c.value);
+              return `<button class="appearance-bg-cat-chip ${on ? "is-on" : ""}" data-bg-anime-cat="${c.value}" type="button" aria-pressed="${on}">${on ? "✓ " : ""}${tHtml(c.label)}</button>`;
+            }).join("")}
+            <button id="appearance-bg-anime-all-btn" class="appearance-bg-cat-chip ${appearanceConfig.bgAnimeCategories.length === BG_ANIME_CATEGORIES.length ? "is-on" : ""}" type="button">${tHtml("全选")}</button>
+          </div>
+          <button id="appearance-bg-anime-btn" class="btn" type="button" ${bgImageBusy ? "disabled" : ""}>${bgImageBusy ? tHtml("加载中…") : tHtml("二次元随机图")}</button>
+          ${appearanceConfig.bgImageKind === "anime" ? `<button id="appearance-bg-anime-next-btn" class="btn" type="button" ${bgImageBusy ? "disabled" : ""}>${tHtml("换一张")}</button>` : ""}
+          ${appearanceConfig.bgImageKind !== "none" ? `<button id="appearance-bg-clear-btn" class="btn" type="button">${tHtml("清除背景")}</button>` : ""}
+        </div>
+      </div>
       <div class="appearance-group-title">${tHtml("主题与色彩")}</div>
       <div class="appearance-section">
         <div class="appearance-row-head">
@@ -9929,37 +9960,6 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         </div>
       </div>
 
-      <div class="appearance-group-title">${tHtml("背景图")}</div>
-      <div class="appearance-section">
-        <div>
-          <div class="appearance-title">${tHtml("背景图")}</div>
-          <div class="appearance-sub">${tHtml("全局背景原样显示，玻璃表面会透出图片；模糊用下方滑杆调")}</div>
-        </div>
-        ${appearanceConfig.bgImageKind !== "none" && bgImageDataUrl ? `<div class="appearance-bg-preview" style="background-image:url('${bgImageDataUrl}')"></div>` : ""}
-        <div class="notify-sound-row">
-          <span class="notify-sound-label">${tHtml("背景模糊")}</span>
-          <div class="notify-sound-controls">
-            <input id="appearance-bg-blur-slider" class="notify-volume-slider" type="range" min="0" max="20" step="0.5" value="${appearanceConfig.bgBlurPx}" />
-            <span id="appearance-bg-blur-val" class="notify-volume-pct">${appearanceConfig.bgBlurPx}px</span>
-          </div>
-        </div>
-        <div class="appearance-bg-actions">
-          <label class="btn" style="cursor:pointer;">
-            ${tHtml("选择自己的图片")}
-            <input id="appearance-bg-file" type="file" accept="image/*" style="display:none;" />
-          </label>
-          <div class="appearance-bg-cats" role="group" aria-label="${tHtml("二次元分类（可多选）")}">
-            ${BG_ANIME_CATEGORIES.map((c) => {
-              const on = appearanceConfig.bgAnimeCategories.includes(c.value);
-              return `<button class="appearance-bg-cat-chip ${on ? "is-on" : ""}" data-bg-anime-cat="${c.value}" type="button" aria-pressed="${on}">${on ? "✓ " : ""}${tHtml(c.label)}</button>`;
-            }).join("")}
-            <button id="appearance-bg-anime-all-btn" class="appearance-bg-cat-chip ${appearanceConfig.bgAnimeCategories.length === BG_ANIME_CATEGORIES.length ? "is-on" : ""}" type="button">${tHtml("全选")}</button>
-          </div>
-          <button id="appearance-bg-anime-btn" class="btn" type="button" ${bgImageBusy ? "disabled" : ""}>${bgImageBusy ? tHtml("加载中…") : tHtml("二次元随机图")}</button>
-          ${appearanceConfig.bgImageKind === "anime" ? `<button id="appearance-bg-anime-next-btn" class="btn" type="button" ${bgImageBusy ? "disabled" : ""}>${tHtml("换一张")}</button>` : ""}
-          ${appearanceConfig.bgImageKind !== "none" ? `<button id="appearance-bg-clear-btn" class="btn" type="button">${tHtml("清除背景")}</button>` : ""}
-        </div>
-      </div>
       ${!isMobile && findRawSplitExtensionTab() ? `
       <div class="appearance-section">
         <label class="setting-row" style="padding:0;" for="appearance-social-enabled">
@@ -19141,7 +19141,11 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       pill.style.transform = `translateX(${dragLeft - self.left}px) scale(1.06)`;
       const center = dragLeft + self.width / 2;
       const others = slots.filter((s) => s.el !== pill);
-      const nextIdx = others.filter((s) => s.left + s.width / 2 < center).length;
+      let nextIdx = others.filter((s) => s.left + s.width / 2 < center).length;
+      // 拖到最左/最右边缘直接落首/尾位：被拖胶囊比第一个宽时，
+      // 中心永远越不过第一个的中心，按中心判定会卡在第二位移不到第一
+      if (dragLeft <= minLeft + 1) nextIdx = 0;
+      else if (dragLeft >= maxLeft - 1) nextIdx = others.length;
       if (nextIdx !== targetIdx) { targetIdx = nextIdx; applyShifts(); }
     };
     const beginPress = (clientX: number, clientY: number) => {
