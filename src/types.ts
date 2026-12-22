@@ -371,6 +371,12 @@ export interface AppearanceConfig {
   glassRefraction: number;
   /** 弹窗模糊 0-40px，默认 24（只控制弹窗 backdrop blur） */
   popupBlurPx: number;
+  /** 「背景」主题是否启用（与浅色/深色并列；关闭恢复纯色） */
+  bgEnabled: boolean;
+  /** 背景图来源：内置美女 / 渐变图 / 自定义 / 二次元 */
+  bgKind: "builtin" | "gradient" | "custom" | "anime";
+  /** 二次元背景分类 */
+  bgAnimeCategories: string[];
 }
 
 export interface AiReplyNotificationPayload {

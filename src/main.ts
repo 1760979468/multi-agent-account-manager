@@ -2541,7 +2541,8 @@ function cycleThemeMode(): void {
     // ignore storage errors
   }
   applyTheme();
-  rerenderPreservingScroll();
+  if (appearanceConfig.bgEnabled) updateAppearanceConfig({ bgEnabled: false });
+  else rerenderPreservingScroll();
 }
 
 applyTheme();
@@ -2557,6 +2558,13 @@ const ACCENT_PRESETS: Array<{ label: string; color: string }> = [
   { label: "极简灰", color: "#64748b" },
 ];
 
+const BG_ANIME_CATEGORIES: Array<{ value: string; label: string }> = [
+  { value: "neko", label: "猫娘" },
+  { value: "waifu", label: "Waifu" },
+  { value: "kitsune", label: "狐娘" },
+  { value: "husbando", label: "男神" },
+];
+
 const DEFAULT_APPEARANCE: AppearanceConfig = {
   accent: "#2563eb",
   density: "comfortable",
@@ -2569,6 +2577,9 @@ const DEFAULT_APPEARANCE: AppearanceConfig = {
   cornerScale: 1,
   glassRefraction: 158,
   popupBlurPx: 0,
+  bgEnabled: true,
+  bgKind: "gradient",
+  bgAnimeCategories: BG_ANIME_CATEGORIES.map((c) => c.value),
 };
 
 function loadAppearanceConfig(): AppearanceConfig {
@@ -2601,6 +2612,13 @@ function loadAppearanceConfig(): AppearanceConfig {
       cornerScale: clampNum(parsed.cornerScale, 0.5, 1.5, DEFAULT_APPEARANCE.cornerScale),
       glassRefraction: clampNum(parsed.glassRefraction, 0, 200, DEFAULT_APPEARANCE.glassRefraction),
       popupBlurPx: clampNum(parsed.popupBlurPx, 0, 40, DEFAULT_APPEARANCE.popupBlurPx),
+      bgEnabled: typeof parsed.bgEnabled === "boolean" ? parsed.bgEnabled : DEFAULT_APPEARANCE.bgEnabled,
+      bgKind: (["builtin", "gradient", "custom", "anime"] as const).includes(parsed.bgKind as never)
+        ? (parsed.bgKind as AppearanceConfig["bgKind"])
+        : DEFAULT_APPEARANCE.bgKind,
+      bgAnimeCategories: Array.isArray(parsed.bgAnimeCategories)
+        ? parsed.bgAnimeCategories.filter((v) => BG_ANIME_CATEGORIES.some((c) => c.value === v))
+        : [...DEFAULT_APPEARANCE.bgAnimeCategories],
     };
   } catch {
     return { ...DEFAULT_APPEARANCE };
@@ -2794,8 +2812,64 @@ if (typeof window !== "undefined") {
 }
 
 
-// 背景图功能已删除：启动时清理旧版已存的背景图数据
-try { localStorage.removeItem("maam_bg_image_v1"); } catch { /* ignore */ }
+// ===== 「背景」主题：固定 cover 背景图（v0.10.10 验证滑动顺畅的方式）=====
+const BG_IMAGE_STORAGE_KEY = "maam_bg_image_v1";
+let bgImageDataUrl = "";
+try { bgImageDataUrl = localStorage.getItem(BG_IMAGE_STORAGE_KEY) || ""; } catch { bgImageDataUrl = ""; }
+let bgImageBusy = false;
+
+function currentBgImageUrl(): string {
+  if (!appearanceConfig.bgEnabled) return "";
+  if (appearanceConfig.bgKind === "gradient") return "/bg-gradient.jpg";
+  if (appearanceConfig.bgKind === "custom" || appearanceConfig.bgKind === "anime") {
+    return bgImageDataUrl || "/bg.jpg";
+  }
+  return "/bg.jpg";
+}
+
+function applyBgTheme(): void {
+  const rootEl = document.documentElement;
+  const url = currentBgImageUrl();
+  rootEl.dataset.bgTheme = url ? "true" : "false";
+  if (url) rootEl.style.setProperty("--bg-image", `url("${url}")`);
+  else rootEl.style.removeProperty("--bg-image");
+}
+
+async function setBgImageFromBlob(blob: Blob, kind: "custom" | "anime"): Promise<void> {
+  bgImageDataUrl = await compressImageToDataUrl(blob);
+  try { localStorage.setItem(BG_IMAGE_STORAGE_KEY, bgImageDataUrl); } catch { /* 超限仅本次生效 */ }
+  updateAppearanceConfig({ bgEnabled: true, bgKind: kind });
+}
+
+async function fetchAnimeBgImage(): Promise<void> {
+  if (bgImageBusy) return;
+  const pool = appearanceConfig.bgAnimeCategories.length
+    ? appearanceConfig.bgAnimeCategories
+    : BG_ANIME_CATEGORIES.map((c) => c.value);
+  const category = pool[Math.floor(Math.random() * pool.length)];
+  bgImageBusy = true;
+  render();
+  try {
+    let imgUrl = "";
+    try {
+      const r = await fetch(`https://nekos.best/api/v2/${encodeURIComponent(category)}`);
+      if (r.ok) imgUrl = (await r.json())?.results?.[0]?.url || "";
+    } catch { /* fall through */ }
+    if (!imgUrl) {
+      const r = await fetch("https://api.waifu.pics/sfw/waifu");
+      if (r.ok) imgUrl = (await r.json())?.url || "";
+    }
+    if (!imgUrl) throw new Error("api empty");
+    const imgResp = await fetch(imgUrl);
+    if (!imgResp.ok) throw new Error(`image ${imgResp.status}`);
+    await setBgImageFromBlob(await imgResp.blob(), "anime");
+  } catch {
+    window.alert(t("背景图加载失败，请检查网络后重试"));
+  } finally {
+    bgImageBusy = false;
+    render();
+  }
+}
 
 async function compressImageToDataUrl(blob: Blob): Promise<string> {
   const bmp = await createImageBitmap(blob);
@@ -2835,6 +2909,7 @@ function applyAppearance(): void {
   rootEl.dataset.density = appearanceConfig.density;
   rootEl.dataset.reduceMotion = appearanceConfig.reduceMotion ? "true" : "false";
   rootEl.dataset.perfMode = appearanceConfig.performanceMode ? "true" : "false";
+  applyBgTheme();
   syncThemeColorMeta();
 }
 
@@ -5133,9 +5208,10 @@ function renderDesktopTopCapsuleBar(state: ManagerSnapshot): string {
           <span class="glass-cmd-kbd">${kbdText}</span>
         </button>
         <div class="glass-seg-pill" data-lg-lens="theme-seg" role="group" aria-label="${tHtml("主题切换")}">
-          <button class="glass-seg-btn icon-pill ${themeMode === "light" ? "active" : ""}" data-appearance-theme="light" title="${tHtml("白天")}" type="button">${ICON_THEME_LIGHT}</button>
-          <button class="glass-seg-btn icon-pill ${themeMode === "dark" ? "active" : ""}" data-appearance-theme="dark" title="${tHtml("夜晚")}" type="button">${ICON_THEME_DARK}</button>
-          <button class="glass-seg-btn icon-pill ${themeMode === "system" ? "active" : ""}" data-appearance-theme="system" title="${tHtml("跟随系统")}" type="button">${ICON_THEME_SYSTEM}</button>
+          <button class="glass-seg-btn icon-pill ${!appearanceConfig.bgEnabled && themeMode === "light" ? "active" : ""}" data-appearance-theme="light" title="${tHtml("白天")}" type="button">${ICON_THEME_LIGHT}</button>
+          <button class="glass-seg-btn icon-pill ${!appearanceConfig.bgEnabled && themeMode === "dark" ? "active" : ""}" data-appearance-theme="dark" title="${tHtml("夜晚")}" type="button">${ICON_THEME_DARK}</button>
+          <button class="glass-seg-btn icon-pill ${!appearanceConfig.bgEnabled && themeMode === "system" ? "active" : ""}" data-appearance-theme="system" title="${tHtml("跟随系统")}" type="button">${ICON_THEME_SYSTEM}</button>
+          <button class="glass-seg-btn icon-pill ${appearanceConfig.bgEnabled ? "active" : ""}" data-appearance-theme="background" title="${tHtml("背景")}" type="button"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg></button>
         </div>
         ${(() => {
           const nas = loadNasSaved();
@@ -9860,11 +9936,36 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             ${(["light", "dark", "system"] as const)
               .map(
                 (m) =>
-                  `<button class="appearance-seg-btn ${themeMode === m ? "active" : ""}" data-appearance-theme="${m}" type="button">${m === "light" ? tHtml("白天") : m === "dark" ? tHtml("夜晚") : tHtml("跟随系统")}</button>`
+                  `<button class="appearance-seg-btn ${!appearanceConfig.bgEnabled && themeMode === m ? "active" : ""}" data-appearance-theme="${m}" type="button">${m === "light" ? tHtml("白天") : m === "dark" ? tHtml("夜晚") : tHtml("跟随系统")}</button>`
               )
               .join("")}
+            <button class="appearance-seg-btn ${appearanceConfig.bgEnabled ? "active" : ""}" data-appearance-theme="background" type="button">${tHtml("背景")}</button>
           </div>
         </div>
+        ${appearanceConfig.bgEnabled ? `
+        <div class="appearance-bg-panel">
+          <div class="appearance-bg-options">
+            <button class="appearance-bg-option ${appearanceConfig.bgKind === "gradient" ? "active" : ""}" data-bg-kind="gradient" type="button">
+              <img src="/bg-gradient.jpg" alt="" /><span>${tHtml("渐变色")}</span>
+            </button>
+            <button class="appearance-bg-option ${appearanceConfig.bgKind === "builtin" ? "active" : ""}" data-bg-kind="builtin" type="button">
+              <img src="/bg.jpg" alt="" /><span>${tHtml("海边")}</span>
+            </button>
+            <label class="appearance-bg-option ${appearanceConfig.bgKind === "custom" ? "active" : ""}">
+              ${appearanceConfig.bgKind === "custom" && bgImageDataUrl ? `<img src="${bgImageDataUrl}" alt="" />` : `<span class="appearance-bg-plus">+</span>`}
+              <span>${tHtml("自定义图片")}</span>
+              <input id="appearance-bg-custom-file" type="file" accept="image/*" hidden />
+            </label>
+            <button class="appearance-bg-option ${appearanceConfig.bgKind === "anime" ? "active" : ""}" id="appearance-bg-anime-btn" type="button" ${bgImageBusy ? "disabled" : ""}>
+              ${appearanceConfig.bgKind === "anime" && bgImageDataUrl ? `<img src="${bgImageDataUrl}" alt="" />` : `<span class="appearance-bg-plus">✦</span>`}
+              <span>${bgImageBusy ? tHtml("加载中...") : appearanceConfig.bgKind === "anime" ? tHtml("换一张") : tHtml("二次元")}</span>
+            </button>
+          </div>
+          <div class="appearance-bg-cats">
+            ${BG_ANIME_CATEGORIES.map((c) => `<button class="appearance-bg-cat-chip ${appearanceConfig.bgAnimeCategories.includes(c.value) ? "is-on" : ""}" data-bg-anime-cat="${c.value}" type="button">${tHtml(c.label)}</button>`).join("")}
+            <button id="appearance-bg-anime-all-btn" class="appearance-bg-cat-chip ${appearanceConfig.bgAnimeCategories.length === BG_ANIME_CATEGORIES.length ? "is-on" : ""}" type="button">${tHtml("全选")}</button>
+          </div>
+        </div>` : ""}
       </div>
       <div class="appearance-section">
         <div>
@@ -13621,7 +13722,7 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
               <span class="me-cell-label">${tHtml("外观主题")}</span>
               <span class="me-cell-sub">${tHtml("主题模式 · 强调色 · 玻璃材质")}</span>
             </span>
-            <span class="me-cell-val">${themeLabel(themeMode)}</span>
+            <span class="me-cell-val">${appearanceConfig.bgEnabled ? tHtml("背景") : themeLabel(themeMode)}</span>
             <span class="me-cell-arrow">›</span>
           </button>
         </div>
@@ -29624,15 +29725,55 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
 
   document.querySelectorAll<HTMLButtonElement>("[data-appearance-theme]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      const m = btn.dataset.appearanceTheme as ThemeMode | undefined;
-      if (!m || themeMode === m) return;
-      themeMode = m;
+      const m = btn.dataset.appearanceTheme;
+      if (!m) return;
+      if (m === "background") {
+        if (!appearanceConfig.bgEnabled) updateAppearanceConfig({ bgEnabled: true });
+        return;
+      }
+      const mode = m as ThemeMode;
+      const wasBg = appearanceConfig.bgEnabled;
+      if (themeMode === mode && !wasBg) return;
+      themeMode = mode;
       try {
         localStorage.setItem(THEME_STORAGE_KEY, themeMode);
       } catch {}
       applyTheme();
-      rerenderPreservingScroll();
+      if (wasBg) updateAppearanceConfig({ bgEnabled: false });
+      else rerenderPreservingScroll();
     });
+  });
+  document.querySelectorAll<HTMLButtonElement>("[data-bg-kind]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const kind = btn.dataset.bgKind as AppearanceConfig["bgKind"] | undefined;
+      if (kind === "builtin" || kind === "gradient") {
+        updateAppearanceConfig({ bgEnabled: true, bgKind: kind });
+      }
+    });
+  });
+  document.querySelector<HTMLInputElement>("#appearance-bg-custom-file")?.addEventListener("change", async (ev) => {
+    const file = (ev.target as HTMLInputElement).files?.[0];
+    if (!file) return;
+    try {
+      await setBgImageFromBlob(file, "custom");
+    } catch {
+      window.alert(t("背景图读取失败，请换一张图片重试"));
+    }
+  });
+  document.querySelector("#appearance-bg-anime-btn")?.addEventListener("click", () => {
+    void fetchAnimeBgImage();
+  });
+  document.querySelectorAll<HTMLButtonElement>("[data-bg-anime-cat]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const v = btn.dataset.bgAnimeCat;
+      if (!v) return;
+      const cur = appearanceConfig.bgAnimeCategories;
+      const next = cur.includes(v) ? cur.filter((x) => x !== v) : [...cur, v];
+      updateAppearanceConfig({ bgAnimeCategories: next });
+    });
+  });
+  document.querySelector("#appearance-bg-anime-all-btn")?.addEventListener("click", () => {
+    updateAppearanceConfig({ bgAnimeCategories: BG_ANIME_CATEGORIES.map((c) => c.value) });
   });
   document.querySelectorAll<HTMLButtonElement>("[data-appearance-accent]").forEach((btn) => {
     btn.addEventListener("click", () => {

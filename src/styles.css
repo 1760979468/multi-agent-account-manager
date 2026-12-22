@@ -17170,11 +17170,229 @@ button:focus, button:active, a:focus, a:active, [role="button"]:focus, [role="bu
   background: #0c1120 !important;
 }
 
-/* 固定背景图：海边美女，cover 适配长宽高 */
-.wx-mobile, .desktop-shell.wx-desktop {
-  background: url("/bg.jpg") center center / cover no-repeat fixed !important;
+/* 「背景」主题：固定 cover 背景图（滑动顺畅方式）；浅色/深色为上方纯色 */
+:root[data-bg-theme="true"] .wx-mobile,
+:root[data-bg-theme="true"] .desktop-shell.wx-desktop {
+  background: var(--bg-image) center center / cover no-repeat fixed !important;
 }
-:root[data-theme="dark"] .wx-mobile,
-:root[data-theme="dark"] .desktop-shell.wx-desktop {
-  background: url("/bg.jpg") center center / cover no-repeat fixed !important;
+.appearance-bg-panel { margin-top: 12px; }
+.appearance-bg-options { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.appearance-bg-option {
+  display: flex; flex-direction: column; align-items: center; gap: 6px;
+  padding: 6px; border-radius: calc(16px * var(--corner-scale, 1));
+  background: color-mix(in srgb, var(--surface, #eef0f5) var(--glass-opacity, 4%), transparent);
+  border: 1px solid var(--glass-border, rgba(255,255,255,0.35));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,var(--glass-hi, 0.28));
+  backdrop-filter: blur(var(--popup-blur, 0px));
+  -webkit-backdrop-filter: blur(var(--popup-blur, 0px));
+  color: inherit; font-size: 12px; cursor: pointer; text-align: center;
+}
+:root[data-popup-blur-zero="true"] .appearance-bg-option {
+  backdrop-filter: none; -webkit-backdrop-filter: none;
+}
+.appearance-bg-option.active { outline: 2px solid var(--primary, #2563eb); outline-offset: -2px; }
+.appearance-bg-option img { width: 100%; height: 72px; object-fit: cover; border-radius: 12px; display: block; }
+.appearance-bg-plus {
+  width: 100%; height: 72px; display: flex; align-items: center; justify-content: center;
+  font-size: 26px; border-radius: 12px;
+  border: 1px dashed var(--glass-border, rgba(255,255,255,0.45));
+}
+.appearance-bg-cats { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.appearance-bg-cat-chip {
+  padding: 5px 12px; border-radius: 999px; font-size: 12px; cursor: pointer; color: inherit;
+  background: color-mix(in srgb, var(--surface, #eef0f5) var(--glass-opacity, 4%), transparent);
+  border: 1px solid var(--glass-border, rgba(255,255,255,0.35));
+  backdrop-filter: blur(var(--popup-blur, 0px));
+  -webkit-backdrop-filter: blur(var(--popup-blur, 0px));
+}
+:root[data-popup-blur-zero="true"] .appearance-bg-cat-chip {
+  backdrop-filter: none; -webkit-backdrop-filter: none;
+}
+.appearance-bg-cat-chip.is-on { background: var(--primary, #2563eb); color: #fff; }
+
+/* 群聊自己头像正常小圆，不撑满界面 */
+.wx-mobile .chat-user-avatar {
+  width: 38px !important;
+  height: 38px !important;
+  min-width: 38px;
+  border-radius: 50% !important;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+.wx-mobile .chat-user-avatar img {
+  width: 100% !important;
+  height: 100% !important;
+  object-fit: cover;
+  display: block;
+}
+.wx-mobile .group-msg-avatar {
+  width: 38px !important;
+  height: 38px !important;
+  min-width: 38px;
+  border-radius: 50% !important;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+.wx-mobile .group-msg-avatar img {
+  width: 100% !important;
+  height: 100% !important;
+  object-fit: cover;
+  display: block;
+}
+
+/* 底栏文字深黑（浅色/背景主题），深色主题保持浅色 */
+.wx-mobile .mobile-tabbar button,
+.wx-mobile .wx-mob-tabbar button,
+.wx-mobile .mobile-bottom-nav button {
+  color: #111111 !important;
+}
+:root[data-theme="dark"]:not([data-bg-theme="true"]) .wx-mobile .mobile-tabbar button,
+:root[data-theme="dark"]:not([data-bg-theme="true"]) .wx-mobile .wx-mob-tabbar button,
+:root[data-theme="dark"]:not([data-bg-theme="true"]) .wx-mobile .mobile-bottom-nav button {
+  color: #f2f4f8 !important;
+}
+.wx-mobile .bottom-nav button {
+  color: #111111 !important;
+}
+:root[data-theme="dark"]:not([data-bg-theme="true"]) .wx-mobile .bottom-nav button {
+  color: #f2f4f8 !important;
+}
+
+/* ===== 三页去顶栏：原按钮/搜索/筛选改悬浮玻璃胶囊，内容上移 =====
+   消息页：排序胶囊 + 自定义圆按钮；伙伴页：+ 快捷菜单圆按钮；
+   设置页顶栏本为空，直接消失。群聊顶栏（.wx-mob-group-header）不动。
+   底色严格 --glass-opacity，模糊跟随 --popup-blur，为 0 时无 backdrop-filter。 */
+.wx-mobile .mobile-im-body { position: relative; }
+
+/* 整条顶栏去掉：无背景/边框/阴影/模糊，不占位，只承载悬浮按钮 */
+.wx-mobile .mobile-im-header,
+.wx-mobile .wx-mob-header {
+  position: absolute;
+  top: 8px;
+  right: 12px;
+  left: auto;
+  height: auto;
+  padding: 0;
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  z-index: 35;
+  pointer-events: none;
+}
+.wx-mobile .mobile-im-header .mobile-im-title { display: none; }
+.wx-mobile .mobile-im-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+.wx-mobile .mobile-im-header-actions > button,
+.wx-mobile .mobile-im-header .mobile-quick-menu,
+.wx-mobile .mobile-im-header .mobile-quick-backdrop { pointer-events: auto; }
+
+/* 悬浮按钮：圆按钮/胶囊，玻璃严格跟随用户浓度与弹窗模糊 */
+.wx-mobile .mobile-im-header-actions .ghost-icon-btn,
+.wx-mobile .mobile-im-header-actions .mobile-plus-btn,
+.wx-mobile .mobile-im-header-actions .mobile-sort-btn {
+  height: 40px;
+  min-width: 40px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface, #eef0f5) var(--glass-opacity, 4%), transparent) !important;
+  border: 1px solid var(--glass-border, rgba(255,255,255,0.35));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,var(--glass-hi, 0.28)), 0 8px 22px rgba(8,14,24,0.12);
+  backdrop-filter: blur(var(--popup-blur, 0px));
+  -webkit-backdrop-filter: blur(var(--popup-blur, 0px));
+}
+.wx-mobile .mobile-im-header-actions .mobile-plus-btn { width: 40px; padding: 0; }
+.wx-mobile .mobile-im-header-actions .mobile-sort-btn { padding: 0 14px; }
+.wx-mobile .mobile-im-header-actions .mobile-sort-btn.active {
+  color: var(--primary, #2563eb);
+  border-color: color-mix(in srgb, var(--primary, #2563eb) 45%, var(--glass-border, rgba(255,255,255,0.35)));
+}
+
+/* + 快捷菜单贴悬浮按钮下方右对齐 */
+.wx-mobile .mobile-im-header .mobile-quick-menu {
+  top: calc(100% + 8px);
+  right: 0;
+}
+
+/* 搜索框悬浮胶囊：左侧留边，右侧给悬浮按钮让位 */
+.wx-mobile .wx-mob-search-bar {
+  position: absolute;
+  top: 8px;
+  left: 12px;
+  right: 64px;
+  width: auto;
+  height: 40px;
+  margin: 0;
+  padding: 0 14px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface, #eef0f5) var(--glass-opacity, 4%), transparent) !important;
+  border: 1px solid var(--glass-border, rgba(255,255,255,0.35));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,var(--glass-hi, 0.28)), 0 8px 22px rgba(8,14,24,0.12);
+  backdrop-filter: blur(var(--popup-blur, 0px));
+  -webkit-backdrop-filter: blur(var(--popup-blur, 0px));
+  z-index: 34;
+}
+/* 消息页右侧两个悬浮按钮（排序胶囊+自定义），搜索框多让一点 */
+.wx-mobile .mobile-im-body:has(#mobile-chat-sort-toggle-btn) .wx-mob-search-bar { right: 148px; }
+
+/* 消息页平台筛选：悬浮胶囊排，容器无底 */
+.wx-mobile .wx-chat-filter-bar.is-mobile {
+  position: absolute;
+  top: 56px;
+  left: 0;
+  right: 0;
+  margin: 0;
+  padding: 2px 12px;
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  z-index: 33;
+}
+.wx-mobile .wx-chat-filter-bar.is-mobile .wx-chat-filter-pill {
+  height: 34px;
+  background: color-mix(in srgb, var(--surface, #eef0f5) var(--glass-opacity, 4%), transparent);
+  border: 1px solid var(--glass-border, rgba(255,255,255,0.35));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,var(--glass-hi, 0.28)), 0 6px 18px rgba(8,14,24,0.10);
+  backdrop-filter: blur(var(--popup-blur, 0px));
+  -webkit-backdrop-filter: blur(var(--popup-blur, 0px));
+}
+
+/* 弹窗模糊为 0：悬浮件彻底无 backdrop-filter */
+:root[data-popup-blur-zero="true"] .wx-mobile .mobile-im-header-actions .ghost-icon-btn,
+:root[data-popup-blur-zero="true"] .wx-mobile .wx-mob-search-bar,
+:root[data-popup-blur-zero="true"] .wx-mobile .wx-chat-filter-bar.is-mobile .wx-chat-filter-pill {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* 内容上移：滚动区顶部留悬浮件高度，首项不被挡，滚动时从悬浮件下穿过 */
+.wx-mobile .mobile-im-scroll { padding-top: 6px; }
+.wx-mobile .mobile-im-body:has(.wx-mob-search-bar) .mobile-im-scroll { padding-top: 58px; }
+.wx-mobile .mobile-im-body:has(.wx-chat-filter-bar.is-mobile) .mobile-im-scroll { padding-top: 100px; }
+.wx-mobile .mobile-im-body:has(.wx-mob-search-bar) > .conflict-box { margin-top: 58px; }
+.wx-mobile .mobile-im-body:has(.wx-chat-filter-bar.is-mobile) > .conflict-box { margin-top: 100px; }
+
+/* 群聊两菜单收回不卡：关闭直接 display:none，不保留合成层/模糊重绘 */
+.wx-mobile .group-tools-menu:not(.open),
+.wx-mobile .group-chat-stage > .group-plus-menu:not(.open) {
+  display: none !important;
+  visibility: hidden !important;
+  transition: none !important;
+  animation: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  will-change: auto !important;
+}
+.wx-mobile .group-tools-menu.open,
+.wx-mobile .group-chat-stage > .group-plus-menu.open {
+  display: flex !important;
+  visibility: visible !important;
+  transition: none !important;
+  animation: none !important;
 }
