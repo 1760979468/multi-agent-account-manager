@@ -377,6 +377,8 @@ export interface AppearanceConfig {
   bgKind: "builtin" | "gradient" | "custom" | "anime";
   /** 二次元背景分类 */
   bgAnimeCategories: string[];
+  /** 背景模糊 0-30px，默认 0（预模糊生成图片，不实时滤镜） */
+  bgBlurPx: number;
 }
 
 export interface AiReplyNotificationPayload {
