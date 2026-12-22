@@ -13669,6 +13669,18 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
           `;
         })()}
 
+        <div class="me-section">
+          <button id="theme-toggle-btn" class="me-cell" type="button">
+            <span class="me-cell-icon">${themeIcon(themeMode)}</span>
+            <span class="me-cell-main">
+              <span class="me-cell-label">${tHtml("外观主题")}</span>
+              <span class="me-cell-sub">${tHtml("主题模式 · 强调色 · 玻璃材质 · 背景图")}</span>
+            </span>
+            <span class="me-cell-val">${themeLabel(themeMode)}</span>
+            <span class="me-cell-arrow">›</span>
+          </button>
+        </div>
+
 
         <div class="me-section-title">${tHtml("账号与协作")}</div>
         <div class="me-section">
@@ -13792,15 +13804,6 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
               <span class="me-cell-label">${tHtml("应用设置")}</span>
               <span class="me-cell-sub">${supportsPool ? t("自动审批 · 协议直连 · 代理池") : t("自动审批 · 协议直连")}</span>
             </span>
-            <span class="me-cell-arrow">›</span>
-          </button>
-          <button id="theme-toggle-btn" class="me-cell" type="button">
-            <span class="me-cell-icon">${themeIcon(themeMode)}</span>
-            <span class="me-cell-main">
-              <span class="me-cell-label">${tHtml("外观主题")}</span>
-              <span class="me-cell-sub">${tHtml("主题模式 · 强调色 · 玻璃材质 · 背景图")}</span>
-            </span>
-            <span class="me-cell-val">${themeLabel(themeMode)}</span>
             <span class="me-cell-arrow">›</span>
           </button>
           <button id="check-update-btn" class="me-cell" type="button">
