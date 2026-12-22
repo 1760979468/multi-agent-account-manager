@@ -31,8 +31,8 @@ mod updater;
 
 use platform::ProxyTestResult;
 use session_manager::{
-  CachedMediaPayload, ImportSyncBundleResponse, ManagerSnapshot, ScanQrResult, SessionManager,
-  APP_TITLE,
+  CachedMediaPayload, ImportSyncBundleResponse, ManagerSnapshot, NasMuseCookieExport,
+  ScanQrResult, SessionManager, APP_TITLE,
 };
 use site_adapters::SiteAdaptersSnapshot;
 use storage::{
@@ -2431,6 +2431,20 @@ async fn export_sync_bundle(
     .await
 }
 
+/// NAS MoviePilot 备份：导出本地 Muse 账号 email + Cookie 明文。
+/// 仅账号管理页、仅用户点击「备份到 NAS」时调用。
+#[tauri::command]
+async fn export_muse_cookies_for_nas(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+) -> Result<Vec<NasMuseCookieExport>, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以导出 Muse Cookie".to_string());
+  }
+  mgr.export_muse_cookies_for_nas(&app).await
+}
+
 #[tauri::command]
 async fn import_sync_bundle(
   app: AppHandle,
@@ -4214,6 +4228,7 @@ pub fn run() {
       window_control,
       open_external_url,
       export_sync_bundle,
+      export_muse_cookies_for_nas,
       import_sync_bundle,
       start_lan_sync_share,
       start_relay_sync_share,

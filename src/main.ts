@@ -635,7 +635,7 @@ type ModalMode =
       lanPullPassDraft: string;
       lanPullBusy?: boolean;
       lanScanBusy?: boolean;
-      cloudMode: "official" | "self_hosted" | "webdav";
+      cloudMode: "official" | "self_hosted" | "webdav" | "nas";
       cloudProvider: CloudSyncProvider;
       cloudDraftsByProvider?: Partial<
         Record<
@@ -688,6 +688,15 @@ type ModalMode =
       cloudConfigImportDraft: string;
       cloudConfigImportBusy?: boolean;
       webdavHint?: string;
+      nasUrlDraft: string;
+      nasUserDraft: string;
+      nasPassDraft: string;
+      nasOtpDraft: string;
+      nasMfaRequired?: boolean;
+      nasToken?: string;
+      nasAccountCount?: number | null;
+      nasBusy?: boolean;
+      nasHint?: string;
       fileExportPassDraft: string;
       fileExportResult?: ExportSyncBundleResponse | null;
       fileExportBusy?: boolean;
@@ -2568,7 +2577,7 @@ const DEFAULT_APPEARANCE: AppearanceConfig = {
   bgImageKind: "none",
   bgAnimeCategories: BG_ANIME_CATEGORIES.map((c) => c.value),
   bgBlurPx: 0,
-  popupBlurPx: 24,
+  popupBlurPx: 0,
 };
 
 function loadAppearanceConfig(): AppearanceConfig {
@@ -5249,15 +5258,12 @@ function renderDesktopTopCapsuleBar(state: ManagerSnapshot): string {
           <button class="glass-seg-btn icon-pill ${themeMode === "system" ? "active" : ""}" data-appearance-theme="system" title="${tHtml("跟随系统")}" type="button">${ICON_THEME_SYSTEM}</button>
         </div>
         ${(() => {
-          const acct = state.cloudAccount;
-          const loggedIn = Boolean(acct?.loggedIn);
-          const acctName = acct?.username?.trim() || "";
-          const initial = acctName ? acctName[0].toUpperCase() : "U";
-          const isPro = isEffectiveAccountPro(state);
-          if (!loggedIn) {
-            return `<button id="open-account-btn" class="glass-account-pill" title="${tHtml("登录或注册叠号账号")}" type="button"><span class="glass-account-icon">${ICON_ME}</span><span>${tHtml("登录")}</span></button>`;
+          const nas = loadNasSaved();
+          if (nas.token) {
+            const nasName = nas.username || "MoviePilot";
+            return `<button id="open-account-btn" class="glass-account-pill is-logged-in" title="${tHtml("MoviePilot / NAS：{0}", nasName)}" type="button"><span class="glass-account-avatar">${escapeHtml(nasName[0].toUpperCase())}</span><span class="glass-account-name">${escapeHtml(nasName)}</span><span class="account-pro-badge">NAS</span></button>`;
           }
-          return `<button id="open-account-btn" class="glass-account-pill is-logged-in" title="${tHtml("管理叠号账号：{0}", acctName)}" type="button"><span class="glass-account-avatar">${escapeHtml(initial)}</span><span class="glass-account-name">${escapeHtml(acctName)}</span>${isPro ? `<span class="account-pro-badge">PRO</span>` : ""}</button>`;
+          return `<button id="open-account-btn" class="glass-account-pill" title="${tHtml("登录 MoviePilot / NAS")}" type="button"><span class="glass-account-icon">${ICON_ME}</span><span>${tHtml("登录")}</span></button>`;
         })()}
         <button id="sync-btn" class="glass-icon-pill ${syncInd?.dotClass === "online" ? "active" : ""}" title="${escapeHtml(syncInd ? syncInd.tooltip : t("多端加密同步"))}" type="button">${ICON_SYNC}</button>
         ${updateState.result?.hasUpdate ? `<button id="check-update-btn" class="lg-topbar-chip active" title="${tHtml("发现新版本")}" type="button">${tHtml("更新")}</button>` : ""}
@@ -6740,7 +6746,13 @@ function shouldShowChatTimeDivider(prevMs: number | null, currMs: number): boole
   );
 }
 
+const USER_AVATAR_KEY = "maam_user_avatar_v1";
+function loadUserAvatar(): string {
+  try { return localStorage.getItem(USER_AVATAR_KEY) || ""; } catch { return ""; }
+}
 function renderUserAvatarHtml(): string {
+  const avatar = loadUserAvatar();
+  if (avatar) return `<div class="chat-user-avatar" aria-hidden="true"><img src="${avatar}" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:inherit;" /></div>`;
   return `<div class="chat-user-avatar" aria-hidden="true">${ICON_ME}</div>`;
 }
 
@@ -8800,7 +8812,8 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         modal.cloudConfigQrBusy ||
         modal.cloudConfigImportBusy ||
         modal.fileExportBusy ||
-        modal.fileImportBusy
+        modal.fileImportBusy ||
+        modal.nasBusy
     );
     const shareInfo = modal.lanShareInfo;
     const isRelayActive = shareInfo?.mode === "relay";
@@ -8979,14 +8992,43 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
               <button class="cloud-provider-tab ${syncModal.cloudMode === "official" ? "active" : ""}" data-cloud-mode="official" type="button" ${busyAny ? "disabled" : ""}>${tHtml("官方云同步")}</button>
               <button class="cloud-provider-tab ${syncModal.cloudMode === "webdav" ? "active" : ""}" data-cloud-mode="webdav" type="button" ${busyAny ? "disabled" : ""}>WebDAV</button>
               <button class="cloud-provider-tab ${syncModal.cloudMode === "self_hosted" ? "active" : ""}" data-cloud-mode="self_hosted" type="button" ${busyAny ? "disabled" : ""}>${tHtml("自建同步服务")}</button>
+              <button class="cloud-provider-tab ${syncModal.cloudMode === "nas" ? "active" : ""}" data-cloud-mode="nas" type="button" ${busyAny ? "disabled" : ""}>${tHtml("NAS 同步")}</button>
             </div>
         `
                 : `
             <div class="cloud-provider-tabs">
               <button class="cloud-provider-tab ${syncModal.cloudMode === "self_hosted" ? "active" : ""}" data-cloud-mode="self_hosted" type="button" ${busyAny ? "disabled" : ""}>${tHtml("自建同步服务")}</button>
               <button class="cloud-provider-tab ${syncModal.cloudMode === "webdav" ? "active" : ""}" data-cloud-mode="webdav" type="button" ${busyAny ? "disabled" : ""}>WebDAV</button>
+              <button class="cloud-provider-tab ${syncModal.cloudMode === "nas" ? "active" : ""}" data-cloud-mode="nas" type="button" ${busyAny ? "disabled" : ""}>${tHtml("NAS 同步")}</button>
             </div>
         `;
+              if (syncModal.cloudMode === "nas") {
+                const nasLoggedIn = Boolean(syncModal.nasToken);
+                return `
+          <div class="sync-section">
+            ${providerTabsHtml}
+            <div class="modal-hint">${tHtml("连接 NAS 上的 MoviePilot 账号管理插件，仅用于拉取 / 同步 / 备份 Muse 账号 Cookie；添加账号仍在 App 内完成。")}</div>
+            <input id="sync-nas-url" class="modal-input" maxlength="512" placeholder="${tHtml("NAS 地址（如 http://192.168.1.192:3003）")}" value="${escapeHtml(syncModal.nasUrlDraft)}" autocomplete="off" spellcheck="false" ${busyAny ? "disabled" : ""} />
+            <div class="sync-inline-row">
+              <input id="sync-nas-user" class="modal-input" maxlength="128" placeholder="${tHtml("MoviePilot 用户名")}" value="${escapeHtml(syncModal.nasUserDraft)}" autocomplete="off" spellcheck="false" ${busyAny ? "disabled" : ""} />
+              <input id="sync-nas-pass" class="modal-input" type="password" maxlength="256" placeholder="${tHtml("MoviePilot 密码")}" value="${escapeHtml(syncModal.nasPassDraft)}" autocomplete="off" ${busyAny ? "disabled" : ""} />
+            </div>
+            ${syncModal.nasMfaRequired ? `<input id="sync-nas-otp" class="modal-input" maxlength="6" inputmode="numeric" placeholder="${tHtml("两步验证 6 位验证码")}" value="${escapeHtml(syncModal.nasOtpDraft)}" autocomplete="off" ${busyAny ? "disabled" : ""} />` : ""}
+            <div class="sync-ops-row">
+              <button id="sync-nas-login-btn" class="btn primary" type="button" ${busyAny ? "disabled" : ""}>${syncModal.nasBusy ? t("处理中...") : nasLoggedIn ? t("重新登录 NAS") : t("登录 NAS")}</button>
+              ${nasLoggedIn ? `<button id="sync-nas-pull-btn" class="btn" type="button" ${busyAny ? "disabled" : ""}>${tHtml("从 NAS 拉取同步")}</button>
+              <button id="sync-nas-backup-btn" class="btn" type="button" ${busyAny ? "disabled" : ""}>${tHtml("备份到 NAS")}</button>
+              <button id="sync-nas-logout-btn" class="btn danger" type="button" ${busyAny ? "disabled" : ""}>${tHtml("退出 NAS")}</button>` : ""}
+            </div>
+            <div class="sync-ops-row">
+              <label class="btn" style="cursor:pointer;">${tHtml("更换头像（联动群聊）")}<input id="sync-nas-avatar-file" type="file" accept="image/*" style="display:none;" /></label>
+              ${loadUserAvatar() ? `<button id="sync-nas-avatar-clear-btn" class="btn" type="button">${tHtml("清除头像")}</button>` : ""}
+            </div>
+            ${nasLoggedIn && syncModal.nasAccountCount != null ? `<div class="modal-hint">${tHtml("NAS 上共有 {0} 个 Muse 账号", syncModal.nasAccountCount)}</div>` : ""}
+            ${syncModal.nasHint ? `<div class="modal-hint">${escapeHtml(syncModal.nasHint)}</div>` : ""}
+          </div>
+        `;
+              }
               if (syncModal.cloudMode === "official" && officialAcct) {
                 const shStatus = state.selfHostedSyncStatus;
                 const linkedToOfficial =
@@ -13613,6 +13655,15 @@ function renderMobileContactsTab(state: ManagerSnapshot): string {
   `;
 }
 
+function loadNasSaved(): { base: string; username: string; token: string } {
+  try {
+    const v = JSON.parse(localStorage.getItem("maam_nas_v1") || "{}") || {};
+    return { base: String(v.base || ""), username: String(v.username || ""), token: String(v.token || "") };
+  } catch {
+    return { base: "", username: "", token: "" };
+  }
+}
+
 function renderMobileMeTab(state: ManagerSnapshot): string {
   const hasUpdate = Boolean(updateState.result?.hasUpdate);
   const supportsPool = supportsAccountProxy(state.platform);
@@ -13626,47 +13677,33 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
     <div class="mobile-im-scroll">
       <div class="me-scroll-content">
         ${(() => {
-          const acct = state.cloudAccount;
-          const loggedIn = Boolean(acct?.loggedIn);
-          const acctName = acct?.username?.trim() || "";
-          const initial = acctName ? acctName[0].toUpperCase() : "D";
-          const isPro = isEffectiveAccountPro(state);
-          const showProUi = shouldShowProAccountUi(state);
-          const expMs = acct?.planExpiresAtMs || proLicenseStatus?.expiresAtMs || 0;
-          const expLabel = formatAccountExpiryLabel(expMs);
-          if (!loggedIn) {
+          const nas = loadNasSaved();
+          if (nas.token) {
+            const nasName = nas.username || "MoviePilot";
             return `
               <button id="open-account-btn" class="me-profile-card is-clickable" type="button">
-                ${renderAppLogoSvg("me-profile-logo")}
+                ${loadUserAvatar() ? `<div class="me-profile-avatar"><img src="${loadUserAvatar()}" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:inherit;" /></div>` : `<div class="me-profile-avatar">${escapeHtml(nasName[0].toUpperCase())}</div>`}
                 <div class="me-profile-meta">
-                  <div class="me-profile-name">${tHtml("登录 / 注册叠号账号")}</div>
-                  <div class="me-profile-sub">${tHtml(showProUi ? "{0} 个账号 · {1} 个群聊 · 多端同步与会员权益" : "{0} 个账号 · {1} 个群聊 · 多端云同步与设备管理", state.accounts.length, state.groupChats.length)}</div>
+                  <div class="me-profile-title-row">
+                    <span class="me-profile-name">${escapeHtml(nasName)}</span>
+                    <span class="account-pro-badge is-pro">NAS</span>
+                  </div>
+                  <div class="me-profile-sub">${escapeHtml(nas.base || "MoviePilot")} · ${tHtml("已登录 · 同步与备份")}</div>
                 </div>
-                <span class="me-login-cta">${tHtml("登录")}</span>
+                <span class="me-cell-arrow">›</span>
               </button>
             `;
           }
           return `
-            <button id="open-account-btn" class="me-profile-card is-clickable" type="button">
-              <div class="me-profile-avatar">${escapeHtml(initial)}</div>
-              <div class="me-profile-meta">
-                <div class="me-profile-title-row">
-                  <span class="me-profile-name">${escapeHtml(acctName)}</span>
-                  ${
-                    showProUi
-                      ? `<span class="account-pro-badge ${isPro ? "is-pro" : "is-free"}">${isPro ? "PRO" : tHtml("免费版")}</span>`
-                      : ""
-                  }
+              <button id="open-account-btn" class="me-profile-card is-clickable" type="button">
+                ${renderAppLogoSvg("me-profile-logo")}
+                <div class="me-profile-meta">
+                  <div class="me-profile-name">${tHtml("登录 MoviePilot / NAS")}</div>
+                  <div class="me-profile-sub">${tHtml("{0} 个账号 · {1} 个群聊 · 用自己的服务器同步备份", state.accounts.length, state.groupChats.length)}</div>
                 </div>
-                <div class="me-profile-sub">${
-                  showProUi && isPro && expLabel
-                    ? tHtml("Pro 到期：{0} · {1} 个 AI 账号", expLabel, state.accounts.length)
-                    : tHtml("{0} · {1} 个账号 · {2} 个群聊", acct?.isOfficial ? t("官方服务") : t("自建服务"), state.accounts.length, state.groupChats.length)
-                }</div>
-              </div>
-              <span class="me-cell-arrow">›</span>
-            </button>
-          `;
+                <span class="me-login-cta">${tHtml("登录")}</span>
+              </button>
+            `;
         })()}
 
         <div class="me-section">
@@ -13767,15 +13804,6 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
               <span class="me-cell-label">${tHtml("发起多账号群聊")}</span>
               <span class="me-cell-sub">${tHtml("多模型并行 / 评审 / A2A 接力")}</span>
             </span>
-            <span class="me-cell-arrow">›</span>
-          </button>
-          <button class="me-cell" type="button" data-open-broadcast-settings>
-            <span class="me-cell-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4 20-7z"/></svg></span>
-            <span class="me-cell-main">
-              <span class="me-cell-label">${tHtml("一键群发")}</span>
-              <span class="me-cell-sub">${tHtml("同时向指定渠道已登录账号发送消息")}</span>
-            </span>
-            <span class="me-cell-val">${state.accounts.filter((a) => BROADCAST_PROTOCOL_PROVIDERS.includes(a.providerId) && a.authState === "authenticated").length}</span>
             <span class="me-cell-arrow">›</span>
           </button>
           ${
@@ -18416,7 +18444,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     }
   };
 
-  const openSyncModal = async () => {
+  const openSyncModal = async (preferNas = false) => {
     if (modal.kind !== "none") return;
     trackFeature("modal.sync");
     let savedRelay = "";
@@ -18436,9 +18464,14 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       (w?.provider === "self_hosted" && (w.url?.trim() || w.authToken?.trim())) ||
         w?.autoSyncEnabled
     );
+    let nasSaved: { base?: string; username?: string; token?: string } = {};
+    try {
+      nasSaved = JSON.parse(localStorage.getItem("maam_nas_v1") || "{}") || {};
+    } catch {
+    }
     await setModal({
       kind: "sync",
-      tab: preferCloudTab ? "webdav" : "lan",
+      tab: preferNas || preferCloudTab ? "webdav" : "lan",
       includeProxy: savedIncludeFullConfig ? true : savedIncludeProxy,
       includeFullConfig: savedIncludeFullConfig,
       selectedAccountKeys: state.accounts.map((a) => `${a.providerId}:${a.uuid}`),
@@ -18449,7 +18482,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       lanShareInfo: null,
       lanPullAddrDraft: "",
       lanPullPassDraft: "",
-      cloudMode: initialCloudMode,
+      cloudMode: preferNas ? "nas" : initialCloudMode,
       cloudProvider: initialCloudProvider,
       webdavUrlDraft:
         initialCloudMode === "official" && state.cloudAccount?.loggedIn
@@ -18482,6 +18515,12 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       cloudConfigQr: null,
       cloudConfigImportDraft: "",
       webdavHint: undefined,
+      nasUrlDraft: nasSaved.base || "http://192.168.1.192:3003",
+      nasUserDraft: nasSaved.username || "",
+      nasPassDraft: "",
+      nasOtpDraft: "",
+      nasToken: nasSaved.token || "",
+      nasAccountCount: null,
       fileExportPassDraft: "",
       fileExportResult: null,
       fileImportJsonDraft: "",
@@ -21827,7 +21866,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   });
 
   document.querySelector("#open-account-btn")?.addEventListener("click", () => {
-    void openAccountModal();
+    void openSyncModal(true);
   });
 
   document.querySelector("#sync-btn")?.addEventListener("click", () => {
@@ -22374,9 +22413,17 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     btn.addEventListener("click", () => {
       if (modal.kind !== "sync") return;
       const raw = btn.dataset.cloudMode;
-      const nextMode: "official" | "self_hosted" | "webdav" =
-        raw === "official" || raw === "webdav" || raw === "self_hosted" ? raw : "webdav";
+      const nextMode: "official" | "self_hosted" | "webdav" | "nas" =
+        raw === "official" || raw === "webdav" || raw === "self_hosted" || raw === "nas" ? raw : "webdav";
       if (nextMode === modal.cloudMode) return;
+      if (nextMode === "nas" || modal.cloudMode === "nas") {
+        modal.cloudMode = nextMode;
+        modal.error = undefined;
+        modal.webdavHint = undefined;
+        render();
+        if (nextMode === "nas" && modal.nasToken) void nasRefreshState();
+        return;
+      }
       modal.cloudDraftsByProvider ??= {};
       modal.cloudDraftsByProvider[modal.cloudMode] = {
         url: modal.webdavUrlDraft,
@@ -22447,6 +22494,281 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       modal.error = undefined;
       render();
     });
+  });
+
+
+  // ===== NAS MoviePilot 同步/备份（仅拉取/同步/备份，不添加账号）=====
+  const nasBase = (cur: Extract<typeof modal, { kind: "sync" }>) =>
+    cur.nasUrlDraft.trim().replace(/\/+$/, "");
+  const nasSave = (cur: Extract<typeof modal, { kind: "sync" }>) => {
+    try {
+      localStorage.setItem(
+        "maam_nas_v1",
+        JSON.stringify({ base: nasBase(cur), username: cur.nasUserDraft.trim(), token: cur.nasToken || "" })
+      );
+    } catch {}
+  };
+  const nasApi = async (
+    cur: Extract<typeof modal, { kind: "sync" }>,
+    path: string,
+    init?: RequestInit
+  ): Promise<{ status: number; data: any; headers: Headers }> => {
+    const resp = await fetch(`${nasBase(cur)}${path}`, {
+      ...init,
+      headers: {
+        ...(init?.headers || {}),
+        ...(cur.nasToken ? { Authorization: `Bearer ${cur.nasToken}` } : {}),
+      },
+    });
+    let data: any = null;
+    try { data = await resp.json(); } catch {}
+    return { status: resp.status, data, headers: resp.headers };
+  };
+  const nasFail = (cur: Extract<typeof modal, { kind: "sync" }>, status: number, data: any) => {
+    if (status === 401) {
+      cur.nasToken = "";
+      nasSave(cur);
+      cur.nasHint = t("NAS 登录已过期，请重新登录");
+    } else {
+      cur.nasHint = data?.message || data?.detail || t("NAS 请求失败（HTTP {0}）", status);
+    }
+  };
+  const nasRefreshState = async () => {
+    if (modal.kind !== "sync" || !modal.nasToken) return;
+    const cur = modal;
+    try {
+      const { status, data } = await nasApi(cur, "/api/v1/plugin/MuseAccountManager/state");
+      if (modal !== cur) return;
+      if (status === 200 && data?.success) {
+        cur.nasAccountCount = data.stats?.total ?? (Array.isArray(data.accounts) ? data.accounts.length : 0);
+      } else if (status === 401) {
+        nasFail(cur, status, data);
+      }
+      render();
+    } catch {}
+  };
+
+  document.querySelector<HTMLInputElement>("#sync-nas-avatar-file")?.addEventListener("change", async (ev) => {
+    const file = (ev.target as HTMLInputElement).files?.[0];
+    if (!file) return;
+    try {
+      const dataUrl = await compressImageToDataUrl(file);
+      try { localStorage.setItem(USER_AVATAR_KEY, dataUrl); } catch { /* 超限忽略 */ }
+      if (modal.kind === "sync") modal.nasHint = t("头像已更新，群聊里同步显示");
+    } catch {
+      if (modal.kind === "sync") modal.nasHint = t("头像读取失败");
+    }
+    render();
+  });
+  document.querySelector("#sync-nas-avatar-clear-btn")?.addEventListener("click", () => {
+    try { localStorage.removeItem(USER_AVATAR_KEY); } catch {}
+    render();
+  });
+  document.querySelector<HTMLInputElement>("#sync-nas-url")?.addEventListener("input", (ev) => {
+    if (modal.kind !== "sync") return;
+    modal.nasUrlDraft = (ev.currentTarget as HTMLInputElement).value;
+  });
+  document.querySelector<HTMLInputElement>("#sync-nas-user")?.addEventListener("input", (ev) => {
+    if (modal.kind !== "sync") return;
+    modal.nasUserDraft = (ev.currentTarget as HTMLInputElement).value;
+  });
+  document.querySelector<HTMLInputElement>("#sync-nas-pass")?.addEventListener("input", (ev) => {
+    if (modal.kind !== "sync") return;
+    modal.nasPassDraft = (ev.currentTarget as HTMLInputElement).value;
+  });
+  document.querySelector<HTMLInputElement>("#sync-nas-otp")?.addEventListener("input", (ev) => {
+    if (modal.kind !== "sync") return;
+    modal.nasOtpDraft = (ev.currentTarget as HTMLInputElement).value;
+  });
+
+  document.querySelector("#sync-nas-login-btn")?.addEventListener("click", () => {
+    if (modal.kind !== "sync" || modal.nasBusy) return;
+    const cur = modal;
+    if (!nasBase(cur) || !cur.nasUserDraft.trim() || !cur.nasPassDraft) {
+      cur.nasHint = t("请填 NAS 地址、MoviePilot 用户名和密码");
+      render();
+      return;
+    }
+    cur.nasBusy = true;
+    cur.nasHint = undefined;
+    render();
+    void (async () => {
+      try {
+        const form = new URLSearchParams({
+          username: cur.nasUserDraft.trim(),
+          password: cur.nasPassDraft,
+        });
+        if (cur.nasMfaRequired && cur.nasOtpDraft.trim()) {
+          form.set("otp_password", cur.nasOtpDraft.trim());
+        }
+        const resp = await fetch(`${nasBase(cur)}/api/v1/login/access-token`, {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: form.toString(),
+        });
+        let data: any = null;
+        try { data = await resp.json(); } catch {}
+        if (resp.status === 200 && data?.access_token) {
+          cur.nasToken = data.access_token;
+          cur.nasPassDraft = "";
+          cur.nasOtpDraft = "";
+          cur.nasMfaRequired = false;
+          nasSave(cur);
+          cur.nasHint = t("NAS 登录成功");
+          await nasRefreshState();
+        } else if (resp.status === 401 && resp.headers.get("X-MFA-Required") === "true") {
+          cur.nasMfaRequired = true;
+          cur.nasHint = data?.message || t("需要两步验证，请输入 6 位验证码后再次登录");
+        } else if (resp.status === 429) {
+          const retry = resp.headers.get("Retry-After");
+          cur.nasHint = retry
+            ? t("登录尝试过于频繁，请 {0} 秒后重试", retry)
+            : t("登录尝试过于频繁，请稍后重试");
+        } else if (resp.status === 422) {
+          cur.nasHint = t("登录请求格式错误，请检查用户名密码");
+        } else {
+          cur.nasHint = data?.detail || data?.message || t("NAS 登录失败（HTTP {0}）", resp.status);
+        }
+      } catch (err) {
+        cur.nasHint = t("连不上 NAS，请检查地址与网络：{0}", String(err));
+      } finally {
+        cur.nasBusy = false;
+        if (modal === cur) render();
+      }
+    })();
+  });
+
+  document.querySelector("#sync-nas-logout-btn")?.addEventListener("click", () => {
+    if (modal.kind !== "sync") return;
+    modal.nasToken = "";
+    modal.nasAccountCount = null;
+    nasSave(modal);
+    modal.nasHint = t("已退出 NAS 登录");
+    render();
+  });
+
+  document.querySelector("#sync-nas-pull-btn")?.addEventListener("click", () => {
+    if (modal.kind !== "sync" || modal.nasBusy) return;
+    const cur = modal;
+    cur.nasBusy = true;
+    cur.nasHint = undefined;
+    render();
+    void (async () => {
+      try {
+        const { status, data } = await nasApi(
+          cur,
+          "/api/v1/plugin/MuseAccountManager/export?reveal=true"
+        );
+        if (status !== 200 || !data?.success) {
+          nasFail(cur, status, data);
+          return;
+        }
+        const remote: any[] = data.data?.accounts || [];
+        let updated = 0;
+        let skipped = 0;
+        let failed = 0;
+        for (const ra of remote) {
+          const email = String(ra?.email || "").trim().toLowerCase();
+          const cookie = String(ra?.cookie || "").trim();
+          const local = state.accounts.find(
+            (a) => a.providerId === "muse" && (a.loginEmail || "").trim().toLowerCase() === email
+          );
+          if (!email || !cookie || !local) {
+            skipped += 1;
+            continue;
+          }
+          try {
+            snapshot = await invoke<ManagerSnapshot>("import_account_cookies", {
+              providerId: "muse",
+              uuid: local.uuid,
+              rawCookies: cookie,
+            });
+            updated += 1;
+          } catch {
+            failed += 1;
+          }
+        }
+        cur.nasHint = t(
+          "从 NAS 拉取完成：更新 {0} 个，本地没有跳过 {1} 个{2}",
+          updated,
+          skipped,
+          failed ? t("，失败 {0} 个", failed) : ""
+        );
+        await nasRefreshState();
+      } catch (err) {
+        cur.nasHint = t("连不上 NAS，请检查地址与网络：{0}", String(err));
+      } finally {
+        cur.nasBusy = false;
+        if (modal === cur) render();
+      }
+    })();
+  });
+
+  document.querySelector("#sync-nas-backup-btn")?.addEventListener("click", () => {
+    if (modal.kind !== "sync" || modal.nasBusy) return;
+    const cur = modal;
+    cur.nasBusy = true;
+    cur.nasHint = undefined;
+    render();
+    void (async () => {
+      try {
+        const stateRes = await nasApi(cur, "/api/v1/plugin/MuseAccountManager/state");
+        if (stateRes.status !== 200 || !stateRes.data?.success) {
+          nasFail(cur, stateRes.status, stateRes.data);
+          return;
+        }
+        const remoteByEmail = new Map<string, string>();
+        for (const ra of stateRes.data.accounts || []) {
+          if (ra?.email && ra?.id) remoteByEmail.set(String(ra.email).trim().toLowerCase(), String(ra.id));
+        }
+        const locals = await invoke<
+          { email: string; cookie: string; cookieExpires: Record<string, number> }[]
+        >("export_muse_cookies_for_nas");
+        let created = 0;
+        let updated = 0;
+        let failed = 0;
+        for (const la of locals) {
+          const aid = remoteByEmail.get(la.email.trim().toLowerCase());
+          const path = aid
+            ? `/api/v1/plugin/MuseAccountManager/accounts/${encodeURIComponent(aid)}/update`
+            : "/api/v1/plugin/MuseAccountManager/accounts";
+          const body = aid
+            ? { cookie: la.cookie, cookie_expires: la.cookieExpires }
+            : {
+                email: la.email,
+                cookie: la.cookie,
+                cookie_expires: la.cookieExpires,
+                login_type: "email_code",
+              };
+          const { status, data } = await nasApi(cur, path, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+          });
+          if (status === 200 && data?.success) {
+            if (aid) updated += 1;
+            else created += 1;
+          } else if (status === 401) {
+            nasFail(cur, status, data);
+            return;
+          } else {
+            failed += 1;
+          }
+        }
+        cur.nasHint = t(
+          "备份到 NAS 完成：新增 {0} 个，更新 {1} 个{2}",
+          created,
+          updated,
+          failed ? t("，失败 {0} 个", failed) : ""
+        );
+        await nasRefreshState();
+      } catch (err) {
+        cur.nasHint = t("备份到 NAS 失败：{0}", String(err));
+      } finally {
+        cur.nasBusy = false;
+        if (modal === cur) render();
+      }
+    })();
   });
 
   document.querySelector<HTMLInputElement>("#sync-webdav-url")?.addEventListener("input", (ev) => {

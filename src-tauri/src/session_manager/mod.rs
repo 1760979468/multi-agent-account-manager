@@ -66,6 +66,7 @@ mod accounts_proxy;
 mod auth_providers;
 mod bridges_im;
 mod cloud_sync;
+pub use cloud_sync::NasMuseCookieExport;
 mod direct_chat;
 #[cfg(has_local_extensions)]
 pub(crate) use direct_chat::ResolvedBrainTarget;

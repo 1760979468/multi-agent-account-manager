@@ -4547,3 +4547,85 @@ impl SessionManager {
   }
 
 }
+
+/// NAS MoviePilot 备份用：本地 Muse 账号 email + Cookie 明文导出。
+/// 仅由用户在同步弹窗点击「备份到 NAS」时经 Tauri 命令调用。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NasMuseCookieExport {
+  pub email: String,
+  pub cookie: String,
+  pub cookie_expires: std::collections::BTreeMap<String, i64>,
+}
+
+impl SessionManager {
+  pub async fn export_muse_cookies_for_nas(
+    &self,
+    app: &AppHandle,
+  ) -> Result<Vec<NasMuseCookieExport>, String> {
+    let (payload, _) = self
+      .build_sync_bundle_payload(app, false, None, false, false)
+      .await?;
+    let now_secs = std::time::SystemTime::now()
+      .duration_since(std::time::UNIX_EPOCH)
+      .map(|d| d.as_secs() as i64)
+      .unwrap_or(0);
+    let mut out = Vec::new();
+    for acc in &payload.accounts {
+      if !acc.provider_id.is_muse() {
+        continue;
+      }
+      let Some(email) = acc
+        .login_email
+        .as_deref()
+        .map(str::trim)
+        .filter(|e| !e.is_empty())
+      else {
+        continue;
+      };
+      let key = format!("{}:{}", acc.provider_id.as_str(), acc.uuid);
+      let Some(specs) = payload.account_cookies.get(&key) else {
+        continue;
+      };
+      // 同名 Cookie 多域名时优先 muse.ai 域，拼成标准 Cookie 头
+      let mut by_name: std::collections::BTreeMap<String, &platform::ImportedCookieSpec> =
+        std::collections::BTreeMap::new();
+      for spec in specs {
+        let name = spec.name.trim();
+        if name.is_empty() || spec.value.is_empty() {
+          continue;
+        }
+        let prefer = spec.domain.trim_start_matches('.').ends_with("muse.ai");
+        match by_name.get(name) {
+          None => {
+            by_name.insert(name.to_string(), spec);
+          }
+          Some(existing)
+            if prefer && !existing.domain.trim_start_matches('.').ends_with("muse.ai") =>
+          {
+            by_name.insert(name.to_string(), spec);
+          }
+          _ => {}
+        }
+      }
+      if by_name.is_empty() {
+        continue;
+      }
+      let cookie = by_name
+        .values()
+        .map(|s| format!("{}={}", s.name.trim(), s.value))
+        .collect::<Vec<_>>()
+        .join("; ");
+      let cookie_expires = by_name
+        .iter()
+        .filter_map(|(name, s)| s.max_age_secs.map(|age| (name.clone(), now_secs + age)))
+        .collect();
+      out.push(NasMuseCookieExport {
+        email: email.to_string(),
+        cookie,
+        cookie_expires,
+      });
+    }
+    Ok(out)
+  }
+}
