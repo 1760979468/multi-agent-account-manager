@@ -5,13 +5,13 @@ impl SessionManager {
   // 多域名导出会带同名重复 Cookie（如 sessionid 在 www/.doubao.com/api-normal
   // 各一份，值可能新旧不一），整串发给豆包会让服务端取到旧值导致发送失败。
   // 按名去重保留第一份（导出顺序 entry 域名在前）。
-  fn dedupe_cookie_specs(specs: Vec<platform::ImportedCookieSpec>) -> Vec<platform::ImportedCookieSpec> {
+  fn dedupe_cookie_pairs(pairs: Vec<(String, String)>) -> Vec<(String, String)> {
     let mut seen = std::collections::HashSet::new();
-    specs
+    pairs
       .into_iter()
-      .filter(|c| {
-        let name = c.name.trim().to_ascii_lowercase();
-        !name.is_empty() && !c.value.trim().is_empty() && seen.insert(name)
+      .filter(|(name, value)| {
+        let key = name.trim().to_ascii_lowercase();
+        !key.is_empty() && !value.trim().is_empty() && seen.insert(key)
       })
       .collect()
   }
@@ -27,10 +27,9 @@ impl SessionManager {
       let parsed_uuid = Uuid::parse_str(&key.uuid).map_err(|_| "无效的账号 UUID".to_string())?;
       let _guard = self.protocol_cookie_read_lock.lock().await;
       let format_specs = |specs: Vec<platform::ImportedCookieSpec>| {
-        Self::dedupe_cookie_specs(specs)
+        Self::dedupe_cookie_pairs(specs.into_iter().map(|c| (c.name, c.value)).collect())
           .into_iter()
-          .filter(|c| !c.name.trim().is_empty())
-          .map(|c| format!("{}={}", c.name.trim(), c.value))
+          .map(|(name, value)| format!("{}={}", name.trim(), value))
           .collect::<Vec<_>>()
           .join("; ")
       };
@@ -78,9 +77,9 @@ impl SessionManager {
         .read_windows_cookie_specs_for_hosts(app, key, hosts)
         .await?;
       return Ok(
-        Self::dedupe_cookie_specs(specs)
+        Self::dedupe_cookie_pairs(specs.into_iter().map(|c| (c.name, c.value)).collect())
           .into_iter()
-          .map(|c| format!("{}={}", c.name.trim(), c.value))
+          .map(|(name, value)| format!("{}={}", name.trim(), value))
           .collect::<Vec<_>>()
           .join("; "),
       );
@@ -95,9 +94,9 @@ impl SessionManager {
         .collect::<Vec<_>>();
       let specs = platform::mobile::export_profile_cookies(app, &key.uuid, spec.cookie_hosts(), urls).await?;
       return Ok(
-        Self::dedupe_cookie_specs(specs)
+        Self::dedupe_cookie_pairs(specs.into_iter().map(|c| (c.name, c.value)).collect())
           .into_iter()
-          .map(|c| format!("{}={}", c.name.trim(), c.value))
+          .map(|(name, value)| format!("{}={}", name.trim(), value))
           .collect::<Vec<_>>()
           .join("; "),
       );
