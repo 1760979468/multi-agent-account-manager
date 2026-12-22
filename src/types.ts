@@ -369,12 +369,6 @@ export interface AppearanceConfig {
   cornerScale: number;
   /** 折射强度 0-200，默认 158（SVG 透镜位移，底栏/胶囊边缘弯折） */
   glassRefraction: number;
-  /** 背景图来源：none/自选图/二次元API；图片本体存 localStorage maam_bg_image_v1 */
-  bgImageKind: "none" | "custom" | "anime";
-  /** 二次元 API 已勾选分类（nekos.best，多选；换一张只从勾选里随机，至少一个） */
-  bgAnimeCategories: string[];
-  /** 背景图模糊 0-20px，默认 0（不模糊） */
-  bgBlurPx: number;
   /** 弹窗模糊 0-40px，默认 24（只控制弹窗 backdrop blur） */
   popupBlurPx: number;
 }

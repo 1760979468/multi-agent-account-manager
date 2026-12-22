@@ -99,6 +99,7 @@ async fn add_account(
   proxy_pool_id: Option<String>,
   proxy_pool_node_id: Option<String>,
   proxy_via_relay: Option<bool>,
+  background: Option<bool>,
 ) -> Result<ManagerSnapshot, String> {
   mgr
     .add_account(
@@ -111,6 +112,7 @@ async fn add_account(
       proxy_pool_id.as_deref(),
       proxy_pool_node_id.as_deref(),
       proxy_via_relay,
+      background.unwrap_or(false),
     )
     .await
 }
@@ -166,12 +168,13 @@ async fn import_account_cookies(
   provider_id: String,
   uuid: String,
   raw_cookies: String,
+  background: Option<bool>,
 ) -> Result<ManagerSnapshot, String> {
   if webview.label() != "manager" {
     return Err("仅账号管理页可以导入 Cookie".to_string());
   }
   mgr
-    .import_account_cookies(&app, &provider_id, &uuid, &raw_cookies)
+    .import_account_cookies(&app, &provider_id, &uuid, &raw_cookies, background.unwrap_or(false))
     .await
 }
 

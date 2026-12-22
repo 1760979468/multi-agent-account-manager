@@ -1542,7 +1542,10 @@ pub async fn send_and_stream_reply_in_channel(
   }
   if let Some(ref err_msg) = acc.error_msg {
     if acc.combined_text().is_empty() && !stream_errored {
-      return ProtocolOutcome::FallbackWebView(err_msg.clone());
+      let code = acc.error_code.map(|c| format!("（错误码 {c}）")).unwrap_or_default();
+      return ProtocolOutcome::FallbackWebView(format!(
+        "豆包发送失败{code}：{err_msg}。若反复出现，多为豆包风控/协议变更，可尝试重新登录豆包账号后再发"
+      ));
     }
   }
 
@@ -1612,7 +1615,7 @@ pub async fn send_and_stream_reply_in_channel(
   }
 
   if final_text.is_empty() && collected_media.is_empty() {
-    return ProtocolOutcome::FallbackWebView("小豆未返回有效文本内容".to_string());
+    return ProtocolOutcome::FallbackWebView("豆包未返回有效文本内容（接口无回复，多为风控拦截或协议变更，可尝试重新登录豆包账号后再发）".to_string());
   }
 
   let final_conv_id = acc

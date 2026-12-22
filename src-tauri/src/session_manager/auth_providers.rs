@@ -1,6 +1,21 @@
 use super::*;
 
 impl SessionManager {
+
+  // 多域名导出会带同名重复 Cookie（如 sessionid 在 www/.doubao.com/api-normal
+  // 各一份，值可能新旧不一），整串发给豆包会让服务端取到旧值导致发送失败。
+  // 按名去重保留第一份（导出顺序 entry 域名在前）。
+  fn dedupe_cookie_specs(specs: Vec<platform::ImportedCookieSpec>) -> Vec<platform::ImportedCookieSpec> {
+    let mut seen = std::collections::HashSet::new();
+    specs
+      .into_iter()
+      .filter(|c| {
+        let name = c.name.trim().to_ascii_lowercase();
+        !name.is_empty() && !c.value.trim().is_empty() && seen.insert(name)
+      })
+      .collect()
+  }
+
   pub(super) async fn read_multi_host_cookie_header(
     &self,
     app: &AppHandle,
@@ -12,7 +27,7 @@ impl SessionManager {
       let parsed_uuid = Uuid::parse_str(&key.uuid).map_err(|_| "无效的账号 UUID".to_string())?;
       let _guard = self.protocol_cookie_read_lock.lock().await;
       let format_specs = |specs: Vec<platform::ImportedCookieSpec>| {
-        specs
+        Self::dedupe_cookie_specs(specs)
           .into_iter()
           .filter(|c| !c.name.trim().is_empty())
           .map(|c| format!("{}={}", c.name.trim(), c.value))
@@ -63,9 +78,8 @@ impl SessionManager {
         .read_windows_cookie_specs_for_hosts(app, key, hosts)
         .await?;
       return Ok(
-        specs
+        Self::dedupe_cookie_specs(specs)
           .into_iter()
-          .filter(|c| !c.name.trim().is_empty())
           .map(|c| format!("{}={}", c.name.trim(), c.value))
           .collect::<Vec<_>>()
           .join("; "),
@@ -81,9 +95,8 @@ impl SessionManager {
         .collect::<Vec<_>>();
       let specs = platform::mobile::export_profile_cookies(app, &key.uuid, spec.cookie_hosts(), urls).await?;
       return Ok(
-        specs
+        Self::dedupe_cookie_specs(specs)
           .into_iter()
-          .filter(|c| !c.name.trim().is_empty())
           .map(|c| format!("{}={}", c.name.trim(), c.value))
           .collect::<Vec<_>>()
           .join("; "),
@@ -529,7 +542,7 @@ impl SessionManager {
       {
         Ok(cookies_json) => {
           match self
-            .import_account_cookies(app, "hark", &uuid, &cookies_json)
+            .import_account_cookies(app, "hark", &uuid, &cookies_json, false)
             .await
           {
             Ok(_) => {
@@ -576,7 +589,7 @@ impl SessionManager {
 
     if let Some(raw_cookie) = payload.cookie.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
       match self
-        .import_account_cookies(app, "hark", &uuid, raw_cookie)
+        .import_account_cookies(app, "hark", &uuid, raw_cookie, false)
         .await
       {
         Ok(_) => {
@@ -1045,7 +1058,7 @@ impl SessionManager {
       .ok_or_else(|| "未在导入内容中找到 Cue 的 cue_session_id / session_id".to_string())?;
 
     let _ = key;
-    self.import_account_cookies(app, "cue", &uuid, raw_input).await?;
+    self.import_account_cookies(app, "cue", &uuid, raw_input, false).await?;
     self.apply_cue_token_and_verify(app, &uuid, &token).await
   }
 
@@ -3287,7 +3300,7 @@ impl SessionManager {
               );
 
               match mgr_task
-                .import_account_cookies(&app_task, "gemini", &uuid_task, &captured.cookies_json)
+                .import_account_cookies(&app_task, "gemini", &uuid_task, &captured.cookies_json, false)
                 .await
               {
                 Ok(mut imported_snap) => {

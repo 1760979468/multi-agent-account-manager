@@ -15846,46 +15846,6 @@ body.wx-split-dragging {
 :root[data-glass-mode="true"] .wx-mobile .mobile-page-head {
   background: transparent;
 }
-/* ===== 全局背景图（设置-外观） ===== */
-:root[data-has-bg-image="true"] body::before {
-  content: "";
-  position: fixed;
-  inset: 0;
-  z-index: 0;
-  background-image: var(--bg-image);
-  background-size: cover;
-  background-position: center;
-  background-repeat: no-repeat;
-  pointer-events: none;
-}
-:root[data-has-bg-image="true"] body::after {
-  content: "";
-  position: fixed;
-  inset: 0;
-  z-index: 0;
-  /* 轻遮罩保证文字可读 */
-  background: color-mix(in srgb, var(--bg) 42%, transparent);
-  pointer-events: none;
-}
-:root[data-has-bg-image="true"] #app,
-:root[data-has-bg-image="true"] .desktop-shell,
-:root[data-has-bg-image="true"] .mobile-shell {
-  position: relative;
-  z-index: 1;
-  background: transparent !important;
-}
-.appearance-bg-preview {
-  width: 100%;
-  height: 120px;
-  border-radius: calc(16px * var(--corner-scale, 1));
-  background-size: cover;
-  background-position: center;
-  border: 1px solid color-mix(in srgb, var(--text) 9%, transparent);
-  box-shadow: inset 0 1px 0 rgba(255,255,255,var(--glass-hi, .28));
-  margin: 8px 0;
-}
-.appearance-bg-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.appearance-bg-actions .btn { border-radius: 999px; }
 :root[data-glass-mode="true"] .wx-mobile .mobile-im-header-actions .ghost-icon-btn,
 :root[data-glass-mode="true"] .wx-mobile .mobile-im-header-actions .mobile-sort-btn {
   background: color-mix(in srgb, var(--surface) var(--glass-opacity), transparent);
@@ -15895,23 +15855,6 @@ body.wx-split-dragging {
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(0.85);
   backdrop-filter: blur(var(--glass-blur)) saturate(0.85);
 }
-.appearance-bg-cats { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; }
-.appearance-bg-cat-chip {
-  border-radius: 999px; padding: 7px 14px; font-size: 13px; cursor: pointer;
-  color: var(--text); background: color-mix(in srgb, var(--surface) var(--glass-opacity, 4%), transparent);
-  border: 1px solid color-mix(in srgb, var(--text) 14%, transparent);
-  box-shadow: inset 0 1px 0 rgba(255,255,255,var(--glass-hi, .28));
-  -webkit-backdrop-filter: blur(var(--glass-blur, 2.2px)) saturate(0.85);
-  backdrop-filter: blur(var(--glass-blur, 2.2px)) saturate(0.85);
-  transition: background .2s ease, border-color .2s ease, transform .15s ease;
-}
-.appearance-bg-cat-chip:active { transform: scale(.96); }
-.appearance-bg-cat-chip.is-on {
-  background: color-mix(in srgb, var(--primary, #2563eb) 18%, transparent);
-  border-color: color-mix(in srgb, var(--primary, #2563eb) 55%, transparent);
-  color: var(--primary, #2563eb); font-weight: 600;
-}
-
 /* ===== 本批10项：分类回原位/胶囊/看图/群聊整页/背景滚动 ===== */
 /* 1+9 消息页：分类顶部横排原位、无白底无双层，文字居中；搜索框减小居中胶囊 */
 .wx-mobile .wx-chat-filter-bar.is-mobile {
@@ -16048,25 +15991,6 @@ body.wx-split-dragging {
   background: transparent; border-bottom: 1px solid color-mix(in srgb, var(--text) 8%, transparent);
 }
 .wx-mobile.mobile-group-page .group-messages { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; }
-
-/* 10 背景图：不挡滚动、不重绘卡顿；默认不模糊，滑杆 --bg-blur */
-:root[data-has-bg-image="true"] body::before,
-:root[data-has-bg-image="true"] body::after {
-  pointer-events: none !important;
-  transform: translateZ(0);
-  will-change: transform;
-}
-:root[data-has-bg-image="true"] body::before {
-  filter: blur(var(--bg-blur, 0px));
-  /* 模糊时放大避免边缘透白，0px 时无副作用 */
-  scale: 1.06;
-}
-:root[data-has-bg-image="true"] .settings-tab-body,
-:root[data-has-bg-image="true"] .wx-mobile .inline-modal .modal-card,
-:root[data-has-bg-image="true"] .mobile-im-scroll {
-  overflow-y: auto; -webkit-overflow-scrolling: touch;
-  overscroll-behavior: contain; touch-action: pan-y;
-}
 .settings-tab-body { -webkit-overflow-scrolling: touch; overscroll-behavior: contain; touch-action: pan-y; }
 
 /* 群聊/单聊卡片统一：去 active 蓝色残留，昵称下移同设计 */
@@ -16105,20 +16029,10 @@ body.wx-split-dragging {
 .settings-modal-card.appearance-only .settings-tabs,
 .settings-modal-card.appearance-only .settings-nav-col { display: none !important; }
 .settings-modal-card.appearance-only .settings-content-col { flex: 1; min-width: 0; }
-/* 5 背景图原样：去42%遮罩方框、去自带放大，模糊只由滑杆 */
-:root[data-has-bg-image="true"] body::after { display: none !important; content: none !important; }
-:root[data-has-bg-image="true"] body::before {
-  inset: -24px; scale: none; will-change: auto; transform: none;
-  filter: blur(var(--bg-blur, 0px));
-}
 .settings-modal-card .settings-tab-body {
   flex: 1 1 auto; min-height: 0; overflow-y: auto;
   -webkit-overflow-scrolling: touch; overscroll-behavior: contain; touch-action: pan-y;
-}
-:root[data-has-bg-image="true"] .wx-mobile .inline-modal:not(.direct-fullscreen-overlay) .modal-card {
-  background: color-mix(in srgb, var(--surface, #eef0f5) 88%, transparent);
-}
-/* 4 底栏选中胶囊真透明（对齐 Veyra dock，不实白） */
+}/* 4 底栏选中胶囊真透明（对齐 Veyra dock，不实白） */
 :root[data-glass-mode="true"] .wx-mobile .mobile-bottom-nav .lg-lens,
 :root[data-glass-mode="true"] .wx-mobile .mobile-bottom-nav .lg-lens-tail {
   background: color-mix(in srgb, var(--surface) var(--glass-opacity), transparent);
@@ -16458,16 +16372,6 @@ button:focus, button:active, a:focus, a:active, [role="button"]:focus, [role="bu
   border-radius: 22px;
   padding-bottom: 8px;
 }
-
-/* 背景图时设置页滑不动修复：背景层不再挂 CSS filter（模糊已由 JS
-   预渲染烘焙进图片），并提升为独立合成层；设置各区块离屏跳过渲染，
-   滚动时只画可见部分。玻璃材质本身不动。 */
-:root[data-has-bg-image="true"] body::before {
-  filter: none !important;
-  transform: translateZ(0);
-  will-change: transform;
-}
-
 /* 分组长按排序修复 + 齿轮弹窗模糊玻璃（文字清晰） */
 .wx-mobile .wx-chat-filter-bar.is-mobile .wx-chat-filter-pill {
   -webkit-user-drag: none;
@@ -16496,10 +16400,6 @@ button:focus, button:active, a:focus, a:active, [role="button"]:focus, [role="bu
   -webkit-backdrop-filter: blur(var(--popup-blur, 24px)) saturate(0.9) !important;
   backdrop-filter: blur(var(--popup-blur, 24px)) saturate(0.9) !important;
 }
-:root[data-has-bg-image="true"] body::before {
-  inset: 0;
-  will-change: auto;
-}
 .settings-modal-card .settings-tab-body {
   overflow-y: auto !important;
   margin-right: 0;
@@ -16521,22 +16421,6 @@ button:focus, button:active, a:focus, a:active, [role="button"]:focus, [role="bu
   -webkit-backdrop-filter: blur(var(--popup-blur, 24px)) saturate(170%) !important;
   backdrop-filter: blur(var(--popup-blur, 24px)) saturate(170%) !important;
 }
-
-/* 背景图时设置滑不动四次修复（保留半透明玻璃，不改实色）：
-   背景图改画在 html 背景上，去掉全屏 fixed 图层 body::before，
-   它与弹窗滚动容器抢合成会让 Android WebView 滚动直接失效；
-   设置页去掉粘性标题/页签/底部栏，弹窗卡片独立合成层。 */
-:root[data-has-bg-image="true"] {
-  background-image: var(--bg-image);
-  background-size: cover;
-  background-position: center;
-  background-repeat: no-repeat;
-}
-:root[data-has-bg-image="true"] body::before {
-  display: none !important;
-  content: none !important;
-}
-
 /* 顶栏悬浮透消息 + 全部弹窗/顶栏/输入框模糊统一跟随 --popup-blur
    （默认 0，用户自己调）。顶栏此前在布局流里、背后是实色页面背景，
    模糊实色看着实心；改悬浮在消息上方与输入框一致。 */
@@ -16659,27 +16543,6 @@ button:focus, button:active, a:focus, a:active, [role="button"]:focus, [role="bu
   border-color: var(--glass-border, rgba(255,255,255,0.35));
   box-shadow: inset 0 1px 0 rgba(255,255,255,var(--glass-hi, 0.28));
 }
-
-/* 背景图不显示修复：恢复 body::before 固定图层显示（html 背景被 body 实色盖住），
-   body 改透明；设置卡片去掉 backdrop-filter（大面积实时模糊是滚动卡顿主因，
-   半透明玻璃底色保留，背景图本身已烘焙模糊）。 */
-:root[data-has-bg-image="true"] body {
-  background: transparent !important;
-}
-:root[data-has-bg-image="true"] body::before {
-  display: block !important;
-  content: "" !important;
-  position: fixed;
-  inset: 0;
-  z-index: 0;
-  background-image: var(--bg-image);
-  background-size: cover;
-  background-position: center;
-  background-repeat: no-repeat;
-  pointer-events: none;
-  transform: translateZ(0);
-}
-
 /* 看图下滑退出：回弹/收掉时 transform/opacity/圆角一起平滑过渡（胶囊感） */
 .image-viewer-img {
   will-change: transform, opacity;
@@ -16953,7 +16816,7 @@ button:focus, button:active, a:focus, a:active, [role="button"]:focus, [role="bu
 /* ===== 设置整体改版：移动端独立全屏页面（应用设置/外观主题）=====
    不再弹窗套滚动：页面 flex 列，标题/页签固定顶部，
    内容区 .settings-page-scroll 单一滚动容器（与消息页
-   .mobile-im-scroll 同款），背景图透出，单指上下滑。
+   .mobile-im-scroll 同款），单指上下滑。
    玻璃：底色严格 --glass-opacity，模糊跟随 --popup-blur，
    为 0 时无 backdrop-filter，不私自加浓度/固定模糊。 */
 .wx-mobile .settings-page {
@@ -17165,4 +17028,153 @@ button:focus, button:active, a:focus, a:active, [role="button"]:focus, [role="bu
   border: 1px solid var(--glass-border, rgba(255,255,255,0.35)) !important;
   box-shadow: inset 0 1px 0 rgba(255,255,255,var(--glass-hi, 0.28)) !important;
   border-radius: calc(16px * var(--corner-scale, 1));
+}
+
+/* 三个点/+ 菜单去动画：点开立刻显示、关闭立刻收回，不卡 */
+.wx-mobile .group-tools-menu,
+.wx-mobile .group-chat-stage > .group-plus-menu,
+.wx-mobile .group-tools-menu.open,
+.wx-mobile .group-chat-stage > .group-plus-menu.open {
+  transform: none !important;
+  transition: none !important;
+  animation: none !important;
+}
+
+/* 登录头像正常小圆：固定尺寸不占满按钮 */
+.me-profile-avatar {
+  width: 52px !important;
+  height: 52px !important;
+  min-width: 52px;
+  border-radius: 50% !important;
+  overflow: hidden;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.me-profile-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+/* 看图页数移到下方保存按钮上方，不与顶部昵称重叠 */
+.image-viewer-counter {
+  top: auto !important;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 84px) !important;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+/* 消息/伙伴/设置三页顶部栏玻璃，跟随用户浓度与弹窗模糊 */
+.wx-mobile .wx-mob-topbar,
+.wx-mobile .mobile-page-head,
+.wx-mobile .mobile-im-head {
+  background: color-mix(in srgb, var(--surface, #eef0f5) var(--glass-opacity, 4%), transparent) !important;
+  border-bottom: 1px solid var(--glass-border, rgba(255,255,255,0.35));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,var(--glass-hi, 0.28));
+  backdrop-filter: blur(var(--popup-blur, 0px));
+  -webkit-backdrop-filter: blur(var(--popup-blur, 0px));
+}
+:root[data-popup-blur-zero="true"] .wx-mobile .wx-mob-topbar,
+:root[data-popup-blur-zero="true"] .wx-mobile .mobile-page-head,
+:root[data-popup-blur-zero="true"] .wx-mobile .mobile-im-head {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.wx-mobile .mobile-im-header,
+.wx-mobile .wx-mob-header {
+  background: color-mix(in srgb, var(--surface, #eef0f5) var(--glass-opacity, 4%), transparent) !important;
+  border-bottom: 1px solid var(--glass-border, rgba(255,255,255,0.35));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,var(--glass-hi, 0.28));
+  backdrop-filter: blur(var(--popup-blur, 0px));
+  -webkit-backdrop-filter: blur(var(--popup-blur, 0px));
+}
+:root[data-popup-blur-zero="true"] .wx-mobile .mobile-im-header {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+/* 消息页聊天卡片收窄：高度接近头像大小 */
+.wx-mobile .wx-mob-chat-row {
+  height: 68px !important;
+  min-height: 68px !important;
+  max-height: 68px !important;
+  padding-top: 8px !important;
+  padding-bottom: 8px !important;
+}
+
+/* 单纯登录界面：玻璃圆角，底色严格 --glass-opacity、模糊跟随 --popup-blur */
+.inline-modal .modal-card.login-modal-card {
+  width: min(380px, calc(100vw - 32px));
+  border-radius: calc(28px * var(--corner-scale, 1)) !important;
+  background: color-mix(in srgb, var(--surface, #eef0f5) var(--glass-opacity, 4%), transparent) !important;
+  border: 1px solid var(--glass-border, rgba(255,255,255,0.35));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,var(--glass-hi, 0.28));
+  backdrop-filter: blur(var(--popup-blur, 0px));
+  -webkit-backdrop-filter: blur(var(--popup-blur, 0px));
+}
+:root[data-popup-blur-zero="true"] .inline-modal .modal-card.login-modal-card {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+.login-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 2px 10px;
+}
+.login-body .modal-input { width: 100%; }
+.login-avatar {
+  width: 72px;
+  height: 72px;
+  min-width: 72px;
+  border-radius: 50%;
+  overflow: hidden;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 28px;
+  font-weight: 600;
+  background: color-mix(in srgb, var(--surface, #eef0f5) var(--glass-opacity, 4%), transparent);
+  border: 1px solid var(--glass-border, rgba(255,255,255,0.35));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,var(--glass-hi, 0.28));
+}
+.login-avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.login-name-row { display: flex; align-items: center; gap: 8px; }
+.login-name { font-size: 18px; font-weight: 600; }
+.login-sub { font-size: 13px; opacity: 0.75; text-align: center; word-break: break-all; }
+.login-submit { width: 100%; }
+.login-ops { justify-content: center; flex-wrap: wrap; }
+.login-official { margin-top: 2px; }
+
+/* 自己消息卡片去蓝色发光，正常玻璃 */
+.wx-mobile .group-msg.self .group-bubble,
+.wx-mobile .group-bubble.self,
+.wx-mobile .group-msg.mine .group-bubble {
+  box-shadow: inset 0 1px 0 rgba(255,255,255,var(--glass-hi, 0.28)) !important;
+  border-color: var(--glass-border, rgba(255,255,255,0.35)) !important;
+  outline: none !important;
+}
+
+/* 固定纯色背景：去渐变光晕（原代码备份在 workspace/projects/叠号-渐变背景备份.css） */
+.lg-blobs { display: none !important; }
+.wx-mobile, .desktop-shell.wx-desktop {
+  background: #eef1f8 !important;
+}
+:root[data-theme="dark"] .wx-mobile,
+:root[data-theme="dark"] .desktop-shell.wx-desktop {
+  background: #0c1120 !important;
+}
+
+/* 固定背景图：海边美女，cover 适配长宽高 */
+.wx-mobile, .desktop-shell.wx-desktop {
+  background: url("/bg.jpg") center center / cover no-repeat fixed !important;
+}
+:root[data-theme="dark"] .wx-mobile,
+:root[data-theme="dark"] .desktop-shell.wx-desktop {
+  background: url("/bg.jpg") center center / cover no-repeat fixed !important;
 }

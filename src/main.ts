@@ -697,6 +697,7 @@ type ModalMode =
       nasAccountCount?: number | null;
       nasBusy?: boolean;
       nasHint?: string;
+      loginOnly?: boolean;
       fileExportPassDraft: string;
       fileExportResult?: ExportSyncBundleResponse | null;
       fileExportBusy?: boolean;
@@ -2556,13 +2557,6 @@ const ACCENT_PRESETS: Array<{ label: string; color: string }> = [
   { label: "极简灰", color: "#64748b" },
 ];
 
-const BG_ANIME_CATEGORIES: Array<{ value: string; label: string }> = [
-  { value: "neko", label: "猫娘" },
-  { value: "waifu", label: "Waifu" },
-  { value: "kitsune", label: "狐娘" },
-  { value: "husbando", label: "男神" },
-];
-
 const DEFAULT_APPEARANCE: AppearanceConfig = {
   accent: "#2563eb",
   density: "comfortable",
@@ -2574,9 +2568,6 @@ const DEFAULT_APPEARANCE: AppearanceConfig = {
   glassOpacity: 4,
   cornerScale: 1,
   glassRefraction: 158,
-  bgImageKind: "none",
-  bgAnimeCategories: BG_ANIME_CATEGORIES.map((c) => c.value),
-  bgBlurPx: 0,
   popupBlurPx: 0,
 };
 
@@ -2609,20 +2600,7 @@ function loadAppearanceConfig(): AppearanceConfig {
       glassOpacity: clampNum(parsed.glassOpacity, 0, 60, DEFAULT_APPEARANCE.glassOpacity),
       cornerScale: clampNum(parsed.cornerScale, 0.5, 1.5, DEFAULT_APPEARANCE.cornerScale),
       glassRefraction: clampNum(parsed.glassRefraction, 0, 200, DEFAULT_APPEARANCE.glassRefraction),
-      bgImageKind:
-        parsed.bgImageKind === "custom" || parsed.bgImageKind === "anime"
-          ? parsed.bgImageKind
-          : "none",
-      bgBlurPx: clampNum(parsed.bgBlurPx, 0, 20, DEFAULT_APPEARANCE.bgBlurPx),
       popupBlurPx: clampNum(parsed.popupBlurPx, 0, 40, DEFAULT_APPEARANCE.popupBlurPx),
-      bgAnimeCategories: (() => {
-        const valid = new Set(BG_ANIME_CATEGORIES.map((c) => c.value));
-        const raw = (parsed as { bgAnimeCategories?: unknown; bgAnimeCategory?: unknown }).bgAnimeCategories;
-        const list = Array.isArray(raw) ? raw.filter((v): v is string => typeof v === "string" && valid.has(v)) : [];
-        if (list.length) return [...new Set(list)];
-        const legacy = (parsed as { bgAnimeCategory?: unknown }).bgAnimeCategory;
-        return typeof legacy === "string" && valid.has(legacy) ? [legacy] : [...DEFAULT_APPEARANCE.bgAnimeCategories];
-      })(),
     };
   } catch {
     return { ...DEFAULT_APPEARANCE };
@@ -2816,83 +2794,8 @@ if (typeof window !== "undefined") {
 }
 
 
-// ===== 全局背景图：自选图 / 免费二次元 API（nekos.best 免 key，waifu.pics 兜底）=====
-const BG_IMAGE_STORAGE_KEY = "maam_bg_image_v1";
-let bgImageDataUrl = "";
-try { bgImageDataUrl = localStorage.getItem(BG_IMAGE_STORAGE_KEY) || ""; } catch { bgImageDataUrl = ""; }
-let bgImageBusy = false;
-
-/* 背景模糊预渲染：以前用 CSS filter:blur() 挂在全屏 fixed 背景层上，
-   Android WebView 滚动半透明设置卡片时每帧都要重合成整张模糊图，
-   表现为设置页上下滑不动（点击正常）。改为把模糊一次性烘焙进图片，
-   背景层零 filter，滚动只剩普通合成，玻璃效果不变。 */
-let bgDisplayCacheKey = "";
-let bgDisplayDataUrl = "";
-let bgBlurBuildTimer = 0;
-
-async function buildBlurredBgDataUrl(src: string, blurPx: number): Promise<string> {
-  const img = new Image();
-  img.src = src;
-  await img.decode();
-  const maxW = 1080;
-  const scale = Math.min(1, maxW / img.naturalWidth);
-  const w = Math.max(1, Math.round(img.naturalWidth * scale));
-  const h = Math.max(1, Math.round(img.naturalHeight * scale));
-  const canvas = document.createElement("canvas");
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return src;
-  // CSS px -> 图片 px：背景以 cover 铺满屏宽时近似换算
-  const blurImgPx = blurPx * (w / Math.max(1, window.innerWidth));
-  ctx.filter = `blur(${blurImgPx.toFixed(1)}px)`;
-  const pad = Math.ceil(blurImgPx * 2);
-  ctx.drawImage(img, -pad, -pad, w + pad * 2, h + pad * 2);
-  return canvas.toDataURL("image/jpeg", 0.85);
-}
-
-function applyBgImage(): void {
-  const rootEl = document.documentElement;
-  const has = appearanceConfig.bgImageKind !== "none" && Boolean(bgImageDataUrl);
-  rootEl.dataset.hasBgImage = has ? "true" : "false";
-  rootEl.style.setProperty("--bg-blur", `${appearanceConfig.bgBlurPx}px`);
-  if (!has) {
-    rootEl.style.removeProperty("--bg-image");
-    bgDisplayCacheKey = "";
-    bgDisplayDataUrl = "";
-    return;
-  }
-  const blurPx = appearanceConfig.bgBlurPx;
-  if (blurPx <= 0) {
-    rootEl.style.setProperty("--bg-image", `url("${bgImageDataUrl}")`);
-    return;
-  }
-  const cacheKey = `${blurPx}|${bgImageDataUrl.length}|${bgImageDataUrl.slice(0, 64)}`;
-  if (bgDisplayCacheKey === cacheKey && bgDisplayDataUrl) {
-    rootEl.style.setProperty("--bg-image", `url("${bgDisplayDataUrl}")`);
-    return;
-  }
-  // 先用上一张（或原图）占位，防抖后烘焙新模糊图再换上，拖滑杆不卡
-  if (!bgDisplayDataUrl) {
-    rootEl.style.setProperty("--bg-image", `url("${bgImageDataUrl}")`);
-  }
-  window.clearTimeout(bgBlurBuildTimer);
-  bgBlurBuildTimer = window.setTimeout(() => {
-    const srcAtBuild = bgImageDataUrl;
-    void buildBlurredBgDataUrl(srcAtBuild, blurPx)
-      .then((url) => {
-        if (bgImageDataUrl !== srcAtBuild) return;
-        bgDisplayCacheKey = cacheKey;
-        bgDisplayDataUrl = url;
-        if (appearanceConfig.bgImageKind !== "none") {
-          document.documentElement.style.setProperty("--bg-image", `url("${url}")`);
-        }
-      })
-      .catch(() => {
-        /* 烘焙失败保持原图，不回退到 CSS filter */
-      });
-  }, 200);
-}
+// 背景图功能已删除：启动时清理旧版已存的背景图数据
+try { localStorage.removeItem("maam_bg_image_v1"); } catch { /* ignore */ }
 
 async function compressImageToDataUrl(blob: Blob): Promise<string> {
   const bmp = await createImageBitmap(blob);
@@ -2906,42 +2809,6 @@ async function compressImageToDataUrl(blob: Blob): Promise<string> {
   ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
   bmp.close?.();
   return canvas.toDataURL("image/jpeg", 0.82);
-}
-
-async function setBgImageFromBlob(blob: Blob, kind: "custom" | "anime"): Promise<void> {
-  bgImageDataUrl = await compressImageToDataUrl(blob);
-  try { localStorage.setItem(BG_IMAGE_STORAGE_KEY, bgImageDataUrl); } catch { /* 超限则仅本次生效 */ }
-  updateAppearanceConfig({ bgImageKind: kind });
-}
-
-async function fetchAnimeBgImage(): Promise<void> {
-  const pool = appearanceConfig.bgAnimeCategories.length
-    ? appearanceConfig.bgAnimeCategories
-    : BG_ANIME_CATEGORIES.map((c) => c.value);
-  const category = pool[Math.floor(Math.random() * pool.length)];
-  if (bgImageBusy) return;
-  bgImageBusy = true;
-  render();
-  try {
-    let imgUrl = "";
-    try {
-      const r = await fetch(`https://nekos.best/api/v2/${encodeURIComponent(category)}`);
-      if (r.ok) imgUrl = (await r.json())?.results?.[0]?.url || "";
-    } catch { /* fall through */ }
-    if (!imgUrl) {
-      const r = await fetch("https://api.waifu.pics/sfw/waifu");
-      if (r.ok) imgUrl = (await r.json())?.url || "";
-    }
-    if (!imgUrl) throw new Error("api empty");
-    const imgResp = await fetch(imgUrl);
-    if (!imgResp.ok) throw new Error(`image ${imgResp.status}`);
-    await setBgImageFromBlob(await imgResp.blob(), "anime");
-  } catch {
-    window.alert(t("背景图加载失败，请检查网络后重试"));
-  } finally {
-    bgImageBusy = false;
-    render();
-  }
 }
 
 function applyAppearance(): void {
@@ -2968,7 +2835,6 @@ function applyAppearance(): void {
   rootEl.dataset.density = appearanceConfig.density;
   rootEl.dataset.reduceMotion = appearanceConfig.reduceMotion ? "true" : "false";
   rootEl.dataset.perfMode = appearanceConfig.performanceMode ? "true" : "false";
-  applyBgImage();
   syncThemeColorMeta();
 }
 
@@ -2993,7 +2859,6 @@ function updateAppearanceConfig(patch: Partial<AppearanceConfig>, rerender = tru
       0,
       Math.min(200, Number(patch.glassRefraction ?? appearanceConfig.glassRefraction))
     ),
-    bgBlurPx: Math.max(0, Math.min(20, Number(patch.bgBlurPx ?? appearanceConfig.bgBlurPx))),
     popupBlurPx: Math.max(0, Math.min(40, Number(patch.popupBlurPx ?? appearanceConfig.popupBlurPx))),
   };
   try {
@@ -5294,7 +5159,7 @@ function renderDesktopPaneToggleGroup(): string {
 
 function renderDesktopQuickMenu(state: ManagerSnapshot): string {
   if (!desktopQuickMenuOpen) return "";
-  const enabledProviders = state.providers.filter((p) => p.enabled);
+  const enabledProviders = state.providers.filter((p) => p.enabled && !isUnsupportedProvider(p));
   return `
     <div id="desktop-quick-backdrop" class="wx-plus-backdrop"></div>
     <div class="wx-plus-menu" role="menu">
@@ -5741,7 +5606,7 @@ function renderDesktopContactsTab(
   query: string
 ): string {
   const q = query.trim().toLowerCase();
-  const enabledProviders = state.providers.filter((p) => p.enabled);
+  const enabledProviders = state.providers.filter((p) => p.enabled && !isUnsupportedProvider(p));
   const canReorder =
     modal.kind === "none" && state.conflicts.length === 0 && !busy;
 
@@ -8924,6 +8789,51 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         modal.fileImportBusy ||
         modal.nasBusy
     );
+    if (modal.loginOnly) {
+      const nasLoggedIn = Boolean(modal.nasToken);
+      const nasName = modal.nasUserDraft.trim() || "MoviePilot";
+      const avatarHtml = loadUserAvatar()
+        ? `<div class="login-avatar"><img src="${loadUserAvatar()}" alt="" /></div>`
+        : `<div class="login-avatar">${escapeHtml(nasLoggedIn ? nasName[0].toUpperCase() : "?")}</div>`;
+      return `
+      <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
+        <div class="modal-card login-modal-card">
+          <div class="settings-mobile-head">
+            <div class="modal-title">${tHtml("登录")}</div>
+            <button id="sync-close-x-btn" class="ghost-icon-btn modal-close-x" type="button" aria-label="${tHtml("关闭")}" title="${tHtml("关闭")}" ${busyAny ? "disabled" : ""}>${ICON_WIN_CLOSE}</button>
+          </div>
+          <div class="login-body">
+            ${avatarHtml}
+            ${nasLoggedIn ? `
+            <div class="login-name-row"><span class="login-name">${escapeHtml(nasName)}</span><span class="account-pro-badge is-pro">NAS</span></div>
+            <div class="login-sub">${escapeHtml(modal.nasUrlDraft)} · ${tHtml("已登录")}</div>
+            ${modal.nasAccountCount != null ? `<div class="modal-hint">${tHtml("NAS 上共有 {0} 个 Muse 账号", modal.nasAccountCount)}</div>` : ""}
+            <div class="sync-ops-row login-ops">
+              <button id="sync-nas-pull-btn" class="btn primary" type="button" ${busyAny ? "disabled" : ""}>${modal.nasBusy ? t("处理中...") : tHtml("从 NAS 拉取同步")}</button>
+              <button id="sync-nas-backup-btn" class="btn" type="button" ${busyAny ? "disabled" : ""}>${tHtml("备份到 NAS")}</button>
+            </div>
+            <div class="sync-ops-row login-ops">
+              <label class="btn" style="cursor:pointer;">${tHtml("更换头像")}<input id="sync-nas-avatar-file" type="file" accept="image/*" style="display:none;" /></label>
+              ${loadUserAvatar() ? `<button id="sync-nas-avatar-clear-btn" class="btn" type="button">${tHtml("清除头像")}</button>` : ""}
+              <button id="sync-nas-logout-btn" class="btn danger" type="button" ${busyAny ? "disabled" : ""}>${tHtml("退出登录")}</button>
+            </div>` : `
+            <div class="login-sub">${tHtml("用自己的 MoviePilot / NAS 服务器登录，同步与备份账号")}</div>
+            <input id="sync-nas-url" class="modal-input" maxlength="512" placeholder="${tHtml("NAS 地址（如 https://你的域名）")}" value="${escapeHtml(modal.nasUrlDraft)}" autocomplete="off" spellcheck="false" ${busyAny ? "disabled" : ""} />
+            <input id="sync-nas-user" class="modal-input" maxlength="128" placeholder="${tHtml("MoviePilot 用户名")}" value="${escapeHtml(modal.nasUserDraft)}" autocomplete="off" spellcheck="false" ${busyAny ? "disabled" : ""} />
+            <input id="sync-nas-pass" class="modal-input" type="password" maxlength="256" placeholder="${tHtml("MoviePilot 密码")}" value="${escapeHtml(modal.nasPassDraft)}" autocomplete="off" ${busyAny ? "disabled" : ""} />
+            ${modal.nasMfaRequired ? `<input id="sync-nas-otp" class="modal-input" maxlength="6" inputmode="numeric" placeholder="${tHtml("两步验证 6 位验证码")}" value="${escapeHtml(modal.nasOtpDraft)}" autocomplete="off" ${busyAny ? "disabled" : ""} />` : ""}
+            <button id="sync-nas-login-btn" class="btn primary login-submit" type="button" ${busyAny ? "disabled" : ""}>${modal.nasBusy ? t("登录中...") : tHtml("登录")}</button>
+            <div class="sync-ops-row login-ops">
+              <label class="btn" style="cursor:pointer;">${tHtml("更换头像")}<input id="sync-nas-avatar-file" type="file" accept="image/*" style="display:none;" /></label>
+              ${loadUserAvatar() ? `<button id="sync-nas-avatar-clear-btn" class="btn" type="button">${tHtml("清除头像")}</button>` : ""}
+            </div>`}
+            ${modal.nasHint ? `<div id="sync-nas-hint" class="modal-hint">${escapeHtml(modal.nasHint)}</div>` : `<div id="sync-nas-hint" class="modal-hint"></div>`}
+            <button id="login-official-btn" class="mini-link-btn login-official" type="button" ${busyAny ? "disabled" : ""}>${tHtml("官方账号登录（备用）")}</button>
+          </div>
+        </div>
+      </div>
+    `;
+    }
     const shareInfo = modal.lanShareInfo;
     const isRelayActive = shareInfo?.mode === "relay";
     const exportRes = modal.fileExportResult;
@@ -9134,7 +9044,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
               ${loadUserAvatar() ? `<button id="sync-nas-avatar-clear-btn" class="btn" type="button">${tHtml("清除头像")}</button>` : ""}
             </div>
             ${nasLoggedIn && syncModal.nasAccountCount != null ? `<div class="modal-hint">${tHtml("NAS 上共有 {0} 个 Muse 账号", syncModal.nasAccountCount)}</div>` : ""}
-            ${syncModal.nasHint ? `<div class="modal-hint">${escapeHtml(syncModal.nasHint)}</div>` : ""}
+            ${syncModal.nasHint ? `<div id="sync-nas-hint" class="modal-hint">${escapeHtml(syncModal.nasHint)}</div>` : `<div id="sync-nas-hint" class="modal-hint"></div>`}
           </div>
         `;
               }
@@ -9939,37 +9849,6 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     `;
 
     const appearanceTabHtml = `
-      <div class="appearance-group-title">${tHtml("背景图")}</div>
-      <div class="appearance-section">
-        <div>
-          <div class="appearance-title">${tHtml("背景图")}</div>
-          <div class="appearance-sub">${tHtml("全局背景原样显示，玻璃表面会透出图片；模糊用下方滑杆调")}</div>
-        </div>
-        ${appearanceConfig.bgImageKind !== "none" && bgImageDataUrl ? `<div class="appearance-bg-preview" style="background-image:url('${bgImageDataUrl}')"></div>` : ""}
-        <div class="notify-sound-row">
-          <span class="notify-sound-label">${tHtml("背景模糊")}</span>
-          <div class="notify-sound-controls">
-            <input id="appearance-bg-blur-slider" class="notify-volume-slider" type="range" min="0" max="20" step="0.5" value="${appearanceConfig.bgBlurPx}" />
-            <span id="appearance-bg-blur-val" class="notify-volume-pct">${appearanceConfig.bgBlurPx}px</span>
-          </div>
-        </div>
-        <div class="appearance-bg-actions">
-          <label class="btn" style="cursor:pointer;">
-            ${tHtml("选择自己的图片")}
-            <input id="appearance-bg-file" type="file" accept="image/*" style="display:none;" />
-          </label>
-          <div class="appearance-bg-cats" role="group" aria-label="${tHtml("二次元分类（可多选）")}">
-            ${BG_ANIME_CATEGORIES.map((c) => {
-              const on = appearanceConfig.bgAnimeCategories.includes(c.value);
-              return `<button class="appearance-bg-cat-chip ${on ? "is-on" : ""}" data-bg-anime-cat="${c.value}" type="button" aria-pressed="${on}">${on ? "✓ " : ""}${tHtml(c.label)}</button>`;
-            }).join("")}
-            <button id="appearance-bg-anime-all-btn" class="appearance-bg-cat-chip ${appearanceConfig.bgAnimeCategories.length === BG_ANIME_CATEGORIES.length ? "is-on" : ""}" type="button">${tHtml("全选")}</button>
-          </div>
-          <button id="appearance-bg-anime-btn" class="btn" type="button" ${bgImageBusy ? "disabled" : ""}>${bgImageBusy ? tHtml("加载中…") : tHtml("二次元随机图")}</button>
-          ${appearanceConfig.bgImageKind === "anime" ? `<button id="appearance-bg-anime-next-btn" class="btn" type="button" ${bgImageBusy ? "disabled" : ""}>${tHtml("换一张")}</button>` : ""}
-          ${appearanceConfig.bgImageKind !== "none" ? `<button id="appearance-bg-clear-btn" class="btn" type="button">${tHtml("清除背景")}</button>` : ""}
-        </div>
-      </div>
       <div class="appearance-group-title">${tHtml("主题与色彩")}</div>
       <div class="appearance-section">
         <div class="appearance-row-head">
@@ -10284,7 +10163,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     // 移动端设置整体改版：独立全屏页面（不再弹窗套滚动）。
     // 结构对齐消息页：顶部标题/页签固定，内容区单一滚动容器
     // （.settings-page-scroll 与 .mobile-im-scroll 同款），
-    // 背景图透出，单指上下滑；内容/按钮/入口与原弹窗完全一致。
+    // 单指上下滑；内容/按钮/入口与原弹窗完全一致。
     return `
       <div class="settings-page${appearanceOnly ? " appearance-only" : ""}" role="dialog" aria-modal="true">
         <div class="settings-mobile-head">
@@ -13123,7 +13002,7 @@ function renderConflictsHtml(state: ManagerSnapshot): string {
 
 function renderMobileQuickMenu(state: ManagerSnapshot): string {
   if (!mobileQuickMenuOpen) return "";
-  const enabledProviders = state.providers.filter((p) => p.enabled);
+  const enabledProviders = state.providers.filter((p) => p.enabled && !isUnsupportedProvider(p));
   return `
     <div id="mobile-quick-backdrop" class="mobile-quick-backdrop"></div>
     <div class="mobile-quick-menu" role="menu">
@@ -13474,7 +13353,7 @@ function renderMobileContactsTab(state: ManagerSnapshot): string {
   const conflictsHtml = renderConflictsHtml(state);
   const query = mobileContactQuery.trim().toLowerCase();
   const forceExpand = query.length > 0;
-  const enabledProviders = state.providers.filter((p) => p.enabled);
+  const enabledProviders = state.providers.filter((p) => p.enabled && !isUnsupportedProvider(p));
 
   const filteredGroups = query
     ? state.groupChats.filter((g) => g.name.toLowerCase().includes(query))
@@ -13740,7 +13619,7 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
             <span class="me-cell-icon">${themeIcon(themeMode)}</span>
             <span class="me-cell-main">
               <span class="me-cell-label">${tHtml("外观主题")}</span>
-              <span class="me-cell-sub">${tHtml("主题模式 · 强调色 · 玻璃材质 · 背景图")}</span>
+              <span class="me-cell-sub">${tHtml("主题模式 · 强调色 · 玻璃材质")}</span>
             </span>
             <span class="me-cell-val">${themeLabel(themeMode)}</span>
             <span class="me-cell-arrow">›</span>
@@ -18773,7 +18652,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     }
   };
 
-  const openSyncModal = async (preferNas = false) => {
+  const openSyncModal = async (preferNas = false, loginOnly = false) => {
     if (modal.kind !== "none") return;
     trackFeature("modal.sync");
     let savedRelay = "";
@@ -18800,7 +18679,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     }
     await setModal({
       kind: "sync",
-      tab: preferNas || preferCloudTab ? "webdav" : "lan",
+      tab: loginOnly || preferNas || preferCloudTab ? "webdav" : "lan",
+      loginOnly,
       includeProxy: savedIncludeFullConfig ? true : savedIncludeProxy,
       includeFullConfig: savedIncludeFullConfig,
       selectedAccountKeys: state.accounts.map((a) => `${a.providerId}:${a.uuid}`),
@@ -18811,7 +18691,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       lanShareInfo: null,
       lanPullAddrDraft: "",
       lanPullPassDraft: "",
-      cloudMode: preferNas ? "nas" : initialCloudMode,
+      cloudMode: loginOnly || preferNas ? "nas" : initialCloudMode,
       cloudProvider: initialCloudProvider,
       webdavUrlDraft:
         initialCloudMode === "official" && state.cloudAccount?.loggedIn
@@ -22313,7 +22193,11 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   });
 
   document.querySelector("#open-account-btn")?.addEventListener("click", () => {
-    void openSyncModal(true);
+    void openSyncModal(true, true);
+  });
+  document.querySelector("#login-official-btn")?.addEventListener("click", async () => {
+    await closeCurrentModal();
+    void openAccountModal();
   });
 
   document.querySelector("#sync-btn")?.addEventListener("click", () => {
@@ -22995,7 +22879,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       cur.nasHint = data?.message || data?.detail || t("NAS 请求失败（HTTP {0}）", status);
     }
   };
-  const nasRefreshState = async () => {
+  const nasRefreshState = async (renderAfter = true) => {
     if (modal.kind !== "sync" || !modal.nasToken) return;
     const cur = modal;
     try {
@@ -23004,7 +22888,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       if (status === 200 && data?.success) {
         cur.nasAccountCount = data.stats?.total ?? (Array.isArray(data.accounts) ? data.accounts.length : 0);
       }
-      render();
+      if (renderAfter) render();
     } catch {}
   };
 
@@ -23123,6 +23007,9 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           return;
         }
         const remote: any[] = data.data?.accounts || [];
+        cur.nasHint = t("正在后台拉取 {0} 个账号…", remote.length);
+        const hintEl = document.querySelector<HTMLElement>("#sync-nas-hint");
+        if (hintEl) hintEl.textContent = cur.nasHint;
         let updated = 0;
         let created = 0;
         let failed = 0;
@@ -23142,6 +23029,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
                 providerId: "muse",
                 uuid: local.uuid,
                 rawCookies: cookie,
+                background: true,
               });
               updated += 1;
             } else {
@@ -23149,6 +23037,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
                 providerId: "muse",
                 alias: email,
                 rawCookies: cookie,
+                background: true,
               });
               created += 1;
             }
@@ -23162,7 +23051,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           created,
           failed ? t("，失败 {0} 个", failed) : ""
         );
-        await nasRefreshState();
+        await nasRefreshState(false);
       } catch (err) {
         cur.nasHint = t("连不上 NAS，请检查地址与网络：{0}", String(err));
       } finally {
@@ -29818,39 +29707,6 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     updateAppearanceConfig({ popupBlurPx: val }, false);
   });
 
-  document.querySelector<HTMLInputElement>("#appearance-bg-blur-slider")?.addEventListener("input", (ev) => {
-    const val = Number((ev.currentTarget as HTMLInputElement).value);
-    const valEl = document.querySelector("#appearance-bg-blur-val");
-    if (valEl) valEl.textContent = `${val}px`;
-    updateAppearanceConfig({ bgBlurPx: val }, false);
-  });
-  document.querySelector<HTMLInputElement>("#appearance-bg-file")?.addEventListener("change", async (ev) => {
-    const file = (ev.currentTarget as HTMLInputElement).files?.[0];
-    if (file) { try { await setBgImageFromBlob(file, "custom"); } catch { window.alert(t("图片读取失败")); } }
-  });
-  document.querySelectorAll<HTMLButtonElement>("[data-bg-anime-cat]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const value = btn.dataset.bgAnimeCat || "";
-      const cur = appearanceConfig.bgAnimeCategories;
-      const next = cur.includes(value) ? cur.filter((v) => v !== value) : [...cur, value];
-      if (!next.length) return; // 至少保留一个勾选
-      updateAppearanceConfig({ bgAnimeCategories: next });
-    });
-  });
-  document.querySelector("#appearance-bg-anime-all-btn")?.addEventListener("click", () => {
-    updateAppearanceConfig({ bgAnimeCategories: BG_ANIME_CATEGORIES.map((c) => c.value) });
-  });
-  document.querySelector("#appearance-bg-anime-btn")?.addEventListener("click", () => {
-    void fetchAnimeBgImage();
-  });
-  document.querySelector("#appearance-bg-anime-next-btn")?.addEventListener("click", () => {
-    void fetchAnimeBgImage();
-  });
-  document.querySelector("#appearance-bg-clear-btn")?.addEventListener("click", () => {
-    bgImageDataUrl = "";
-    try { localStorage.removeItem(BG_IMAGE_STORAGE_KEY); } catch { /* ignore */ }
-    updateAppearanceConfig({ bgImageKind: "none" });
-  });
   document.querySelector<HTMLInputElement>("#appearance-reduce-motion")?.addEventListener("change", (ev) => {
     updateAppearanceConfig({ reduceMotion: Boolean((ev.currentTarget as HTMLInputElement).checked) }, false);
   });

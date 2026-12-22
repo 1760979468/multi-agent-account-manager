@@ -15,7 +15,9 @@ impl SessionManager {
       let spec = resolve_provider(&provider_id)
         .ok_or_else(|| "未找到对应的服务配置".to_string())?;
       locked.active_group_id = None;
-      locked.selected_provider_id = provider_id.clone();
+      if switch_and_sync {
+        locked.selected_provider_id = provider_id.clone();
+      }
       self.hide_foreground_slot(app, next_seq, &mut locked).await;
       if spec.info.enabled && locked.conflicts.is_empty() {
         locked
@@ -71,6 +73,7 @@ impl SessionManager {
     raw_proxy_pool_id: Option<&str>,
     raw_proxy_pool_node_id: Option<&str>,
     proxy_via_relay: Option<bool>,
+    background: bool,
   ) -> Result<ManagerSnapshot, String> {
     let (snap_opt, _, _, _) = self
       .add_account_inner(
@@ -83,7 +86,8 @@ impl SessionManager {
         raw_proxy_pool_id,
         raw_proxy_pool_node_id,
         proxy_via_relay,
-        true,
+        // NAS 批量拉取走后台模式：不切换账号、不打开账号网页
+        !background,
       )
       .await?;
     crate::observability::record_feature("account.create");
@@ -251,7 +255,9 @@ impl SessionManager {
         return Err(err);
       }
       self.mark_store_dirty();
-      locked.selected_provider_id = provider_id.clone();
+      if switch_and_sync {
+        locked.selected_provider_id = provider_id.clone();
+      }
       let dir = locked.app_data_dir.join("profiles").join(&uuid);
       (AccountKey { provider_id, uuid }, dir)
     };
@@ -2217,6 +2223,7 @@ impl SessionManager {
     raw_provider: &str,
     raw_uuid: &str,
     raw_cookies: &str,
+    background: bool,
   ) -> Result<ManagerSnapshot, String> {
     let provider_id = ProviderId::parse(raw_provider).ok_or_else(|| "无效的服务标识".to_string())?;
     let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "无效的账号 UUID".to_string())?;
@@ -2341,6 +2348,11 @@ impl SessionManager {
         (active, warm, dot_protocol_mode, xiaodou_protocol_mode)
       };
 
+      if background {
+        // NAS 批量拉取后台模式：只填数据，不刷新页面、不发状态事件逐个重绘
+        let locked = self.inner.lock().await;
+        return Ok(Self::snapshot_from_locked(&locked));
+      }
       if provider_id.is_cue() {
         let snap = self.refresh_cue_account_status(app, &uuid).await?;
         self.schedule_auth_cloud_push(app);
@@ -2385,6 +2397,32 @@ impl SessionManager {
     #[cfg(mobile)]
     {
       let _ = win_cold_summary;
+      if background {
+        // NAS 批量拉取后台模式：只填数据，不打开网页、不逐个发状态事件
+        let mut locked = self.inner.lock().await;
+        locked.account_page_errors.remove(&key);
+        if let Some(hint) = cookie_hint {
+          locked.cookie_identity_hints.insert(key.clone(), hint);
+        }
+        if let Some(target) = locked
+          .store
+          .accounts
+          .iter_mut()
+          .find(|a| a.provider_id == key.provider_id && a.uuid == key.uuid)
+        {
+          target.auth_state = if provider_id.is_custom() {
+            AuthState::Authenticated
+          } else {
+            AuthState::Unknown
+          };
+          target.auth_updated_at_ms = now_ms();
+          target.cookie_expires_at_ms = None;
+          target.cookie_session_only = false;
+        }
+        locked.persist_or_notify(MessageWrites::Unchanged);
+        self.mark_store_dirty();
+        return Ok(Self::snapshot_from_locked(&locked));
+      }
       if provider_id.is_cue() {
         let snap = self.refresh_cue_account_status(app, &uuid).await?;
         self.schedule_auth_cloud_push(app);
@@ -2418,11 +2456,15 @@ impl SessionManager {
         }
         locked.persist_or_notify(MessageWrites::Unchanged);
         self.mark_store_dirty();
-        locked.notice = Some("已通过 Cookie 更新账号登录态，点击账号即可进入".to_string());
+        if !background {
+          locked.notice = Some("已通过 Cookie 更新账号登录态，点击账号即可进入".to_string());
+        }
         Self::snapshot_from_locked(&locked)
       };
-      self.schedule_auth_cloud_push(app);
-      self.emit_snapshot(app, &snap);
+      if !background {
+        self.schedule_auth_cloud_push(app);
+        self.emit_snapshot(app, &snap);
+      }
       Ok(snap)
     }
 
