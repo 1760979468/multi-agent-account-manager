@@ -771,6 +771,8 @@ const mediaObjectUrlCache = new Map<string, string>();
 let imageViewerEnterPending = false;
 let imageViewerFromStyle = "";
 let imageViewerThumbSrc = "";
+/* 群聊看图左右切图：下一张从滑动方向的对侧直接滑入（无渐变/缩放） */
+let imageViewerSlideInDir: 1 | -1 | 0 = 0;
 async function decodeImageUrl(src: string, timeoutMs = 600): Promise<void> {
   if (!src) return;
   try {
@@ -2809,13 +2811,76 @@ let bgImageDataUrl = "";
 try { bgImageDataUrl = localStorage.getItem(BG_IMAGE_STORAGE_KEY) || ""; } catch { bgImageDataUrl = ""; }
 let bgImageBusy = false;
 
+/* 背景模糊预渲染：以前用 CSS filter:blur() 挂在全屏 fixed 背景层上，
+   Android WebView 滚动半透明设置卡片时每帧都要重合成整张模糊图，
+   表现为设置页上下滑不动（点击正常）。改为把模糊一次性烘焙进图片，
+   背景层零 filter，滚动只剩普通合成，玻璃效果不变。 */
+let bgDisplayCacheKey = "";
+let bgDisplayDataUrl = "";
+let bgBlurBuildTimer = 0;
+
+async function buildBlurredBgDataUrl(src: string, blurPx: number): Promise<string> {
+  const img = new Image();
+  img.src = src;
+  await img.decode();
+  const maxW = 1080;
+  const scale = Math.min(1, maxW / img.naturalWidth);
+  const w = Math.max(1, Math.round(img.naturalWidth * scale));
+  const h = Math.max(1, Math.round(img.naturalHeight * scale));
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return src;
+  // CSS px -> 图片 px：背景以 cover 铺满屏宽时近似换算
+  const blurImgPx = blurPx * (w / Math.max(1, window.innerWidth));
+  ctx.filter = `blur(${blurImgPx.toFixed(1)}px)`;
+  const pad = Math.ceil(blurImgPx * 2);
+  ctx.drawImage(img, -pad, -pad, w + pad * 2, h + pad * 2);
+  return canvas.toDataURL("image/jpeg", 0.85);
+}
+
 function applyBgImage(): void {
   const rootEl = document.documentElement;
   const has = appearanceConfig.bgImageKind !== "none" && Boolean(bgImageDataUrl);
   rootEl.dataset.hasBgImage = has ? "true" : "false";
   rootEl.style.setProperty("--bg-blur", `${appearanceConfig.bgBlurPx}px`);
-  if (has) rootEl.style.setProperty("--bg-image", `url("${bgImageDataUrl}")`);
-  else rootEl.style.removeProperty("--bg-image");
+  if (!has) {
+    rootEl.style.removeProperty("--bg-image");
+    bgDisplayCacheKey = "";
+    bgDisplayDataUrl = "";
+    return;
+  }
+  const blurPx = appearanceConfig.bgBlurPx;
+  if (blurPx <= 0) {
+    rootEl.style.setProperty("--bg-image", `url("${bgImageDataUrl}")`);
+    return;
+  }
+  const cacheKey = `${blurPx}|${bgImageDataUrl.length}|${bgImageDataUrl.slice(0, 64)}`;
+  if (bgDisplayCacheKey === cacheKey && bgDisplayDataUrl) {
+    rootEl.style.setProperty("--bg-image", `url("${bgDisplayDataUrl}")`);
+    return;
+  }
+  // 先用上一张（或原图）占位，防抖后烘焙新模糊图再换上，拖滑杆不卡
+  if (!bgDisplayDataUrl) {
+    rootEl.style.setProperty("--bg-image", `url("${bgImageDataUrl}")`);
+  }
+  window.clearTimeout(bgBlurBuildTimer);
+  bgBlurBuildTimer = window.setTimeout(() => {
+    const srcAtBuild = bgImageDataUrl;
+    void buildBlurredBgDataUrl(srcAtBuild, blurPx)
+      .then((url) => {
+        if (bgImageDataUrl !== srcAtBuild) return;
+        bgDisplayCacheKey = cacheKey;
+        bgDisplayDataUrl = url;
+        if (appearanceConfig.bgImageKind !== "none") {
+          document.documentElement.style.setProperty("--bg-image", `url("${url}")`);
+        }
+      })
+      .catch(() => {
+        /* 烘焙失败保持原图，不回退到 CSS filter */
+      });
+  }, 200);
 }
 
 async function compressImageToDataUrl(blob: Blob): Promise<string> {
@@ -16764,6 +16829,8 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
       <div class="wx-mob-group-top-row">
         <div class="wx-mob-group-left">
           <button id="mobile-group-back-btn" class="ghost-icon-btn mobile-chat-back-btn" type="button" title="${tHtml("返回消息列表")}">←</button>
+        </div>
+        <div class="wx-mob-group-center">
           <h2 class="group-chat-title wx-mob-group-title">${escapeHtml(activeGroup.name)}</h2>
           <span class="wx-group-count-txt">(${activeGroup.members.length})</span>
         </div>
@@ -18053,6 +18120,7 @@ async function navigateImageViewer(dir: 1 | -1): Promise<void> {
       ? mediaObjectUrlCache.get(next.localPath) ?? null
       : null;
     mp.loading = Boolean(next.localPath && !mp.loadedBlobUrl && !next.url);
+    imageViewerSlideInDir = dir;
     render();
     if (next.localPath && !mp.loadedBlobUrl) {
       try {
@@ -18104,9 +18172,22 @@ function bindImageViewerGestures(): void {
   };
   const snapBack = () => {
     img.classList.add("zoom-anim");
+    img.style.opacity = "1";
     tx = 0; ty = 0; apply(); setDragFade(0);
     window.setTimeout(() => img.classList.remove("zoom-anim"), 220);
   };
+  if (imageViewerSlideInDir !== 0) {
+    // 切图后新图直接从对侧滑入：只平移，不渐变、不缩放
+    const slideDir = imageViewerSlideInDir;
+    imageViewerSlideInDir = 0;
+    img.style.opacity = "1";
+    img.style.transform = `translate(${slideDir * window.innerWidth}px, 0px) scale(1)`;
+    window.requestAnimationFrame(() => {
+      img.classList.add("zoom-anim");
+      img.style.transform = "translate(0px, 0px) scale(1)";
+      window.setTimeout(() => img.classList.remove("zoom-anim"), 220);
+    });
+  }
   img.addEventListener("pointerdown", (ev) => {
     img.setPointerCapture(ev.pointerId);
     pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
@@ -18211,10 +18292,11 @@ function bindImageViewerGestures(): void {
             )
           : -1;
         if (gallery && idx >= 0 && gallery.items[idx + dir]) {
+          // 直接整张滑出再切图：不渐变、不缩放，下一张从对侧滑入
           img.classList.add("zoom-anim");
-          img.style.transform = `translate(${dir * -window.innerWidth * 0.6}px, 0px) scale(0.96)`;
-          img.style.opacity = "0.25";
-          window.setTimeout(() => void navigateImageViewer(dir as 1 | -1), 150);
+          img.style.opacity = "1";
+          img.style.transform = `translate(${dir * -window.innerWidth}px, 0px) scale(1)`;
+          window.setTimeout(() => void navigateImageViewer(dir as 1 | -1), 200);
         } else {
           snapBack();
         }
@@ -18231,6 +18313,29 @@ function bindImageViewerGestures(): void {
     if (scale === 1) { tx = 0; ty = 0; }
     clampPan(); apply();
   }, { passive: false });
+}
+
+/* + 弹窗移出输入栏 DOM：输入栏带 backdrop-filter 时会成为 backdrop root，
+   截断子元素弹窗的模糊采样，之前只能在弹窗打开时关掉输入栏模糊，
+   导致输入栏变透明。把弹窗挂到 stage 下，两边模糊互不影响、都不变。 */
+let groupComposerResizeObserver: ResizeObserver | null = null;
+function relocateGroupPlusPanel(): void {
+  const panel = document.querySelector<HTMLElement>(".group-plus-panel.open");
+  const stage = document.querySelector<HTMLElement>(".group-chat-stage");
+  const composer = stage?.querySelector<HTMLElement>(".group-composer");
+  if (!panel || !stage || !composer) return;
+  if (panel.parentElement !== stage) stage.appendChild(panel);
+  const syncComposerBox = () => {
+    stage.style.setProperty("--group-composer-h", `${composer.offsetHeight}px`);
+    const bottom = Number.parseFloat(window.getComputedStyle(composer).bottom) || 10;
+    stage.style.setProperty("--group-composer-bottom", `${bottom}px`);
+  };
+  syncComposerBox();
+  groupComposerResizeObserver?.disconnect();
+  if (typeof ResizeObserver !== "undefined") {
+    groupComposerResizeObserver = new ResizeObserver(syncComposerBox);
+    groupComposerResizeObserver.observe(composer);
+  }
 }
 
 function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
@@ -27756,6 +27861,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     if (ev.target === ev.currentTarget) void handleCloseModalClick();
   });
   bindImageViewerGestures();
+  relocateGroupPlusPanel();
 
   document.querySelector("#modal-confirm-btn")?.addEventListener("click", async () => {
     const currentModal = modal;

@@ -16479,3 +16479,128 @@ button:focus, button:active, a:focus, a:active, [role="button"]:focus, [role="bu
 .wx-mobile .wx-mob-chat-row .wx-chat-name { line-height: 24px !important; }
 .wx-mobile .wx-mob-chat-row .wx-chat-sub { height: 20px !important; min-height: 20px !important; margin: 0 !important; align-items: center !important; }
 .wx-mobile .wx-mob-chat-row .wx-quota-strip { height: 18px !important; min-height: 18px !important; margin: 0 !important; line-height: 18px !important; align-items: center !important; }
+
+/* 群聊顶栏玻璃化 + 群昵称居中：材质同下方输入框，模糊跟随「弹窗模糊」参数
+   （--popup-blur，默认 24px；与小骚货本地弹窗模糊滑杆合并时对齐变量名） */
+.wx-mobile .wx-mob-group-header,
+.wx-mobile.mobile-group-page .wx-mob-group-header {
+  background: color-mix(in srgb, var(--surface, #eef0f5) calc(var(--glass-opacity, 4%) + 16%), transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--text, #18212e) 9%, transparent);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, var(--glass-hi, 0.28)), 0 10px 26px rgba(8, 14, 24, 0.10);
+  -webkit-backdrop-filter: blur(var(--popup-blur, 24px)) saturate(0.85);
+  backdrop-filter: blur(var(--popup-blur, 24px)) saturate(0.85);
+}
+.wx-mobile .wx-mob-group-top-row {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 8px;
+}
+.wx-mobile .wx-mob-group-left { justify-self: start; }
+.wx-mobile .wx-mob-group-center {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: calc(100vw - 150px);
+}
+.wx-mobile .wx-mob-group-center .wx-mob-group-title {
+  text-align: center;
+}
+.wx-mobile .wx-mob-group-right { justify-self: end; }
+
+/* 群聊 + 弹窗内部玻璃化：模式/全体成员/@成员等 chips 不再是白色实底，
+   与弹窗同材质的半透玻璃；弹窗本身模糊跟随「弹窗模糊」参数。
+   注：chips 不再叠 backdrop-filter（弹窗已模糊，子元素再模糊采样不到
+   弹窗外内容且费性能），靠半透底+描边+高光呈现玻璃感。 */
+.group-plus-panel.open {
+  -webkit-backdrop-filter: blur(var(--popup-blur, 24px)) saturate(0.85);
+  backdrop-filter: blur(var(--popup-blur, 24px)) saturate(0.85);
+}
+.group-plus-panel .workflow-mode-btn,
+.group-plus-panel .workflow-hop-btn,
+.group-plus-panel .group-target-chip,
+.group-plus-panel .target-category-badge,
+.group-plus-panel .workflow-commander-select,
+.group-plus-panel .group-relay-tpl-select,
+.group-plus-panel .group-hops-input,
+.group-plus-panel .wx-toolbar-chip {
+  background: color-mix(in srgb, var(--surface, #eef0f5) calc(var(--glass-opacity, 4%) + 20%), transparent);
+  border: 1px solid color-mix(in srgb, var(--text, #18212e) 10%, transparent);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, var(--glass-hi, 0.28));
+  color: var(--text-main);
+}
+.group-plus-panel .target-category-group {
+  background: color-mix(in srgb, var(--surface, #eef0f5) calc(var(--glass-opacity, 4%) + 10%), transparent);
+  border: 1px solid color-mix(in srgb, var(--text, #18212e) 8%, transparent);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, var(--glass-hi, 0.28));
+  border-radius: 999px;
+  padding: 3px 6px 3px 4px;
+}
+.group-plus-panel .target-category-badge { border-radius: 999px; }
+.group-plus-panel .workflow-mode-btn:hover,
+.group-plus-panel .workflow-hop-btn:hover,
+.group-plus-panel .group-target-chip:hover,
+.group-plus-panel .target-category-badge:hover {
+  background: color-mix(in srgb, var(--surface, #eef0f5) calc(var(--glass-opacity, 4%) + 30%), transparent);
+  border-color: color-mix(in srgb, var(--text, #18212e) 16%, transparent);
+  color: var(--text-main);
+}
+.group-plus-panel .workflow-mode-btn.active,
+.group-plus-panel .workflow-hop-btn.active,
+.group-plus-panel .group-target-chip.active,
+.group-plus-panel .target-category-badge.active {
+  background: color-mix(in srgb, var(--primary, #2563eb) 22%, transparent);
+  border-color: color-mix(in srgb, var(--primary, #2563eb) 45%, transparent);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, var(--glass-hi, 0.28));
+  color: var(--primary, #2563eb);
+}
+
+/* 群聊输入栏收窄 + 玻璃不随状态变化：
+   左右边距 10px -> 22px（整体变窄）；打开 + 弹窗 / 弹出输入法时
+   不再关模糊、不再拉满全宽，材质和宽度与平时完全一致。
+   + 弹窗已由 JS 移到 stage 下（见 relocateGroupPlusPanel），
+   两边 backdrop-filter 互不截断。 */
+.wx-mobile.mobile-group-page .group-composer {
+  left: 22px;
+  right: 22px;
+}
+.wx-mobile .group-chat-stage { position: relative; }
+.wx-mobile .group-chat-stage > .group-plus-panel.open {
+  left: 22px;
+  right: 22px;
+  bottom: calc(var(--group-composer-bottom, 10px) + var(--group-composer-h, 72px) + 8px);
+}
+.wx-mobile .group-composer:has(.group-plus-panel.open),
+:root.ios-kb-open .wx-mobile .group-composer {
+  background: var(--glass-surface);
+  -webkit-backdrop-filter: blur(var(--lg-mob-blur)) saturate(170%) !important;
+  backdrop-filter: blur(var(--lg-mob-blur)) saturate(170%) !important;
+}
+:root.ios-kb-open .wx-mobile .wx-mob-group-header {
+  background: color-mix(in srgb, var(--surface, #eef0f5) calc(var(--glass-opacity, 4%) + 16%), transparent);
+  -webkit-backdrop-filter: blur(var(--popup-blur, 24px)) saturate(0.85) !important;
+  backdrop-filter: blur(var(--popup-blur, 24px)) saturate(0.85) !important;
+}
+:root.ios-kb-open .wx-mobile.mobile-group-page .group-composer {
+  left: 22px;
+  right: 22px;
+  bottom: 8px;
+  margin: 0;
+  border-radius: 22px;
+  padding-bottom: 8px;
+}
+
+/* 背景图时设置页滑不动修复：背景层不再挂 CSS filter（模糊已由 JS
+   预渲染烘焙进图片），并提升为独立合成层；设置各区块离屏跳过渲染，
+   滚动时只画可见部分。玻璃材质本身不动。 */
+:root[data-has-bg-image="true"] body::before {
+  filter: none !important;
+  transform: translateZ(0);
+  will-change: transform;
+}
+.wx-mobile .settings-modal-card .settings-tab-body > * {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 160px;
+}
