@@ -3146,6 +3146,7 @@ let mobileQuickMenuOpen = false;
 let mobileContactQuery = "";
 let mobileMessagesQuery = "";
 let mobileGroupToolsOpen = false;
+let groupToolsOutsideCloseBound = false;
 const GROUP_FONT_SIZE_KEY = "maam_group_font_size_v1";
 let groupFontSizePx = (() => {
   try {
@@ -4248,6 +4249,7 @@ let modalOverlayScrollTop = 0;
 let groupMemberPickerScrollTop = 0;
 let modalCardScrollTop = 0;
 let lastRenderedModalKind: ModalMode["kind"] = "none";
+let lastRenderedMobileGroupHtml = "";
 let modalInnerScrollTops: Record<string, number> = {};
 const MODAL_INNER_SCROLL_SELECTORS = [
   ".group-member-picker",
@@ -4258,6 +4260,7 @@ const MODAL_INNER_SCROLL_SELECTORS = [
   ".note-preview-box",
   ".group-knowledge-body",
   ".settings-tab-body",
+  ".settings-page-scroll",
 ];
 
 function modalOverlayClass(): string {
@@ -4265,7 +4268,6 @@ function modalOverlayClass(): string {
 }
 const groupDrafts: Record<string, string> = {};
 let groupPlusPanelOpen = false;
-let groupPlusPanelAnimate = false; // 仅打开那一次播入场动画，后续 render（流式/切回前台）不重播
 let groupPlusOutsideCloseBound = false; // + 弹窗点周边关闭的全局监听只注册一次
 function shouldSkipForegroundRerender(): boolean {
   if (groupPlusPanelOpen) return true;
@@ -6763,6 +6765,88 @@ const USER_AVATAR_KEY = "maam_user_avatar_v1";
 function loadUserAvatar(): string {
   try { return localStorage.getItem(USER_AVATAR_KEY) || ""; } catch { return ""; }
 }
+
+// 自定义玻璃下拉：原生 <select> 的弹出列表 CSS 改不了（语言选择等），
+// 用玻璃圆角菜单替代弹出层；隐藏的原生 select 保留值与 change 事件，
+// 原有切换逻辑/持久化不变。开合只切 class 位移，无透明淡入不闪烁。
+type GlassSelectOption = { value: string; label: string };
+function glassSelectHtml(
+  id: string,
+  options: GlassSelectOption[],
+  value: string,
+  disabled = false,
+  extraClass = ""
+): string {
+  const current = options.find((o) => o.value === value) ?? options[0];
+  return `<div class="glass-select ${extraClass}" data-glass-select="${escapeHtml(id)}">
+    <button class="glass-select-btn modal-input setting-select" type="button" aria-haspopup="listbox" aria-expanded="false" ${disabled ? "disabled" : ""}>
+      <span class="glass-select-label">${current ? current.label : ""}</span>
+      <span class="glass-select-chevron" aria-hidden="true">▾</span>
+    </button>
+    <div class="glass-select-menu" role="listbox">
+      ${options.map((o) => `<button class="glass-select-option ${o.value === value ? "selected" : ""}" type="button" role="option" aria-selected="${o.value === value}" data-glass-option="${escapeHtml(o.value)}"><span>${o.label}</span>${o.value === value ? `<span class="glass-select-check" aria-hidden="true">✓</span>` : ""}</button>`).join("")}
+    </div>
+    <select id="${escapeHtml(id)}" class="glass-select-native" aria-hidden="true" tabindex="-1" ${disabled ? "disabled" : ""}>
+      ${options.map((o) => `<option value="${escapeHtml(o.value)}" ${o.value === value ? "selected" : ""}></option>`).join("")}
+    </select>
+  </div>`;
+}
+let glassSelectOutsideBound = false;
+function bindGlassSelects(): void {
+  if (!glassSelectOutsideBound) {
+    glassSelectOutsideBound = true;
+    document.addEventListener("pointerdown", (ev) => {
+      document.querySelectorAll<HTMLElement>(".glass-select.open").forEach((wrap) => {
+        if (!wrap.contains(ev.target as Node)) {
+          wrap.classList.remove("open");
+          wrap.querySelector(".glass-select-btn")?.setAttribute("aria-expanded", "false");
+        }
+      });
+    }, true);
+    document.addEventListener("keydown", (ev) => {
+      if (ev.key !== "Escape") return;
+      document.querySelectorAll<HTMLElement>(".glass-select.open").forEach((wrap) => {
+        wrap.classList.remove("open");
+        wrap.querySelector(".glass-select-btn")?.setAttribute("aria-expanded", "false");
+      });
+    });
+  }
+  document.querySelectorAll<HTMLElement>("[data-glass-select]").forEach((wrap) => {
+    const btn = wrap.querySelector<HTMLButtonElement>(".glass-select-btn");
+    const native = wrap.querySelector<HTMLSelectElement>(".glass-select-native");
+    btn?.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      const willOpen = !wrap.classList.contains("open");
+      document.querySelectorAll<HTMLElement>(".glass-select.open").forEach((other) => {
+        if (other !== wrap) {
+          other.classList.remove("open");
+          other.querySelector(".glass-select-btn")?.setAttribute("aria-expanded", "false");
+        }
+      });
+      wrap.classList.toggle("open", willOpen);
+      btn.setAttribute("aria-expanded", String(willOpen));
+    });
+    wrap.querySelectorAll<HTMLButtonElement>("[data-glass-option]").forEach((opt) => {
+      opt.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        const value = opt.dataset.glassOption ?? "";
+        wrap.classList.remove("open");
+        btn?.setAttribute("aria-expanded", "false");
+        if (!native || native.value === value) return;
+        native.value = value;
+        const labelEl = wrap.querySelector(".glass-select-label");
+        const optLabel = opt.querySelector("span")?.innerHTML ?? "";
+        if (labelEl) labelEl.innerHTML = optLabel;
+        wrap.querySelectorAll("[data-glass-option]").forEach((o) => {
+          o.classList.toggle("selected", o === opt);
+          o.setAttribute("aria-selected", String(o === opt));
+        });
+        native.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+    });
+  });
+}
+
 function renderUserAvatarHtml(): string {
   const avatar = loadUserAvatar();
   if (avatar) return `<div class="chat-user-avatar" aria-hidden="true"><img src="${avatar}" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:inherit;" /></div>`;
@@ -8412,6 +8496,18 @@ async function closeCurrentModal(): Promise<void> {
         await animateModalMorphClose(card, lastModalTriggerRect);
       }
     }
+    const viewer = document.querySelector<HTMLElement>(".image-viewer");
+    if (viewer && modal.kind === "media-preview" && snapshot && isMobilePlatform(snapshot.platform)) {
+      // 看图关闭不闪：先淡出/胶囊动画，动画完只摘除 viewer 节点，
+      // 底层群聊 DOM 原样保留，不走 setModal 整页 render 重绘。
+      viewer.classList.add("modal-closing");
+      await new Promise((r) => window.setTimeout(r, 240));
+      viewer.remove();
+      modal = { kind: "none" };
+      lastRenderedModalKind = "none";
+      shouldAnimateModal = false;
+      return;
+    }
     const overlay = document.querySelector<HTMLElement>(".inline-modal, .image-viewer");
     if (overlay && snapshot && isMobilePlatform(snapshot.platform)) {
       overlay.classList.add("modal-closing");
@@ -9292,17 +9388,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             </label>
             <div class="sync-inline-row">
               <label class="modal-desc" for="sync-webdav-auto-interval">${tHtml("定时同步间隔（分钟）")}</label>
-              <select id="sync-webdav-auto-interval" class="modal-input webdav-interval-select" ${busyAny ? "disabled" : ""}>
-                ${(() => {
-                  const intervalMins = modal.webdavAutoIntervalMins;
-                  return [5, 15, 30, 60]
-                    .map(
-                      (m) =>
-                        `<option value="${m}" ${intervalMins === m ? "selected" : ""}>${tHtml("每 {0} 分钟", m)}</option>`
-                    )
-                    .join("");
-                })()}
-              </select>
+              ${glassSelectHtml("sync-webdav-auto-interval", [5, 15, 30, 60].map((m) => ({ value: String(m), label: tHtml("每 {0} 分钟", m) })), String(modal.webdavAutoIntervalMins), busyAny, "webdav-interval-select")}
               <button id="sync-webdav-auto-save-btn" class="btn primary" type="button" ${busyAny ? "disabled" : ""}>${modal.webdavAutoSaving ? t("保存中...") : t("保存自动同步设置")}</button>
             </div>
             ${
@@ -9441,13 +9527,12 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       : "general";
 
     const generalTabHtml = `
-      <label class="setting-row" for="modal-language-select">
+      <div class="setting-row">
         <span class="setting-label">${tHtml("界面语言")}</span>
-        <select id="modal-language-select" class="modal-input setting-select">
-          <option value="zh-CN" lang="zh-CN" ${getLanguage() === "zh-CN" ? "selected" : ""}>简体中文</option>
-          <option value="en" lang="en" ${getLanguage() === "en" ? "selected" : ""}>English</option>
-        </select>
-      </label>
+        ${glassSelectHtml("modal-language-select", [
+          { value: "zh-CN", label: "简体中文" },
+          { value: "en", label: "English" },
+        ], getLanguage())}</div>
       <div class="appearance-section">
         <div class="appearance-row-head">
           <div>
@@ -9467,34 +9552,19 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             <div class="appearance-sub">${tHtml("社交指纹容器右键翻译时使用的引擎与目标语言；选协议翻译可指定 Muse（独立旁聊）、Hark、Cue、小豆、Dot 及 API/CLI 成员多号轮询。")}</div>
           </div>
         </div>
-        <label class="setting-row" for="modal-translation-engine">
+        <div class="setting-row">
           <span class="setting-label">${tHtml("翻译引擎")}</span>
-          <select id="modal-translation-engine" class="modal-input setting-select" ${saving ? "disabled" : ""}>
-            <option value="free" ${modal.translationEngine === "free" ? "selected" : ""}>${tHtml("免费翻译（免配置）")}</option>
-            <option value="muse_side_chat" ${modal.translationEngine === "muse_side_chat" ? "selected" : ""}>${tHtml("AI 助手协议翻译（支持全部 Agent 账号）")}</option>
-            <option value="brain" ${modal.translationEngine === "brain" ? "selected" : ""}>${tHtml("本机内置大脑 / API")}</option>
-          </select>
-        </label>
-        <label class="setting-row" for="modal-translation-lang">
+          ${glassSelectHtml("modal-translation-engine", [
+            { value: "free", label: tHtml("免费翻译（免配置）") },
+            { value: "muse_side_chat", label: tHtml("AI 助手协议翻译（支持全部 Agent 账号）") },
+            { value: "brain", label: tHtml("本机内置大脑 / API") },
+          ], modal.translationEngine, saving)}</div>
+        <div class="setting-row">
           <span class="setting-label">${tHtml("接收消息默认译为")}</span>
-          <select id="modal-translation-lang" class="modal-input setting-select" ${saving ? "disabled" : ""}>
-            <option value="zh-CN" ${modal.translationTargetLang === "zh-CN" ? "selected" : ""}>简体中文 (zh-CN)</option>
-            <option value="en" ${modal.translationTargetLang === "en" ? "selected" : ""}>English (en)</option>
-            <option value="ja" ${modal.translationTargetLang === "ja" ? "selected" : ""}>日本語 (ja)</option>
-            <option value="ko" ${modal.translationTargetLang === "ko" ? "selected" : ""}>한국어 (ko)</option>
-            <option value="es" ${modal.translationTargetLang === "es" ? "selected" : ""}>Español (es)</option>
-          </select>
-        </label>
-        <label class="setting-row" for="modal-translation-secondary-lang">
+          ${glassSelectHtml("modal-translation-lang", [{ value: "zh-CN", label: "简体中文 (zh-CN)" }, { value: "en", label: "English (en)" }, { value: "ja", label: "日本語 (ja)" }, { value: "ko", label: "한국어 (ko)" }, { value: "es", label: "Español (es)" }], modal.translationTargetLang, saving)}</div>
+        <div class="setting-row">
           <span class="setting-label">${tHtml("已是默认语言时互译为（含输入框）")}</span>
-          <select id="modal-translation-secondary-lang" class="modal-input setting-select" ${saving ? "disabled" : ""}>
-            <option value="en" ${modal.translationSecondaryLang === "en" ? "selected" : ""}>English (en)</option>
-            <option value="zh-CN" ${modal.translationSecondaryLang === "zh-CN" ? "selected" : ""}>简体中文 (zh-CN)</option>
-            <option value="ja" ${modal.translationSecondaryLang === "ja" ? "selected" : ""}>日本語 (ja)</option>
-            <option value="ko" ${modal.translationSecondaryLang === "ko" ? "selected" : ""}>한국어 (ko)</option>
-            <option value="es" ${modal.translationSecondaryLang === "es" ? "selected" : ""}>Español (es)</option>
-          </select>
-        </label>
+          ${glassSelectHtml("modal-translation-secondary-lang", [{ value: "en", label: "English (en)" }, { value: "zh-CN", label: "简体中文 (zh-CN)" }, { value: "ja", label: "日本語 (ja)" }, { value: "ko", label: "한국어 (ko)" }, { value: "es", label: "Español (es)" }], modal.translationSecondaryLang, saving)}</div>
         ${(() => {
           if (modal.translationEngine !== "muse_side_chat") return "";
           const selectedUuids = modal.translationMuseUuids;
@@ -10094,25 +10164,10 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             <div class="appearance-sub">${tHtml("手动触发，同时向所选渠道下的所有已登录账号发送一条消息；未登录渠道自动隐藏。")}</div>
           </div>
         </div>
-        <label class="setting-row broadcast-channel-row" for="modal-broadcast-channel">
+        <div class="setting-row broadcast-channel-row">
           <span class="setting-label">${tHtml("发送渠道")}</span>
-          <select id="modal-broadcast-channel" class="modal-input setting-select" ${broadcastSending || availableBroadcastChannels.length === 0 ? "disabled" : ""}>
-            ${
-              availableBroadcastChannels.length === 0
-                ? `<option value="" disabled selected>${tHtml("暂无已登录渠道")}</option>`
-                : `${
-                    availableBroadcastChannels.length >= 2
-                      ? `<option value="all" ${effectiveBroadcastChannel === "all" ? "selected" : ""}>${tHtml("全部已登录渠道（共 {0} 个账号）", String(totalBroadcastAccounts))}</option>`
-                      : ""
-                  }${availableBroadcastChannels
-                    .map(
-                      (item) =>
-                        `<option value="${escapeHtml(item.providerId)}" ${effectiveBroadcastChannel === item.providerId ? "selected" : ""}>${escapeHtml(t("{0}（{1} 个已登录）", item.label, String(item.accounts.length)))}</option>`
-                    )
-                    .join("")}`
-            }
-          </select>
-        </label>
+          ${glassSelectHtml("modal-broadcast-channel", availableBroadcastChannels.length === 0 ? [{ value: "", label: tHtml("暂无已登录渠道") }] : [...(availableBroadcastChannels.length >= 2 ? [{ value: "all", label: tHtml("全部已登录渠道（共 {0} 个账号）", String(totalBroadcastAccounts)) }] : []), ...availableBroadcastChannels.map((item) => ({ value: item.providerId, label: escapeHtml(t("{0}（{1} 个已登录）", item.label, String(item.accounts.length))) }))], effectiveBroadcastChannel, broadcastSending || availableBroadcastChannels.length === 0)}
+        </div>
         <div class="appearance-sub" style="margin-top:6px;">
           ${
             broadcastTargets.length > 0
@@ -10226,28 +10281,32 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       `;
     }
 
+    // 移动端设置整体改版：独立全屏页面（不再弹窗套滚动）。
+    // 结构对齐消息页：顶部标题/页签固定，内容区单一滚动容器
+    // （.settings-page-scroll 与 .mobile-im-scroll 同款），
+    // 背景图透出，单指上下滑；内容/按钮/入口与原弹窗完全一致。
     return `
-      <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
-        <div class="modal-card settings-modal-card${appearanceOnly ? " appearance-only" : ""}">
-          <div class="settings-mobile-head">
-            <div class="modal-title">${appearanceOnly ? t("外观主题") : t("应用设置")}</div>
-            <button id="settings-close-x-btn" class="ghost-icon-btn modal-close-x" type="button" aria-label="${tHtml("关闭")}" title="${tHtml("关闭")}" ${saving ? "disabled" : ""}>${ICON_WIN_CLOSE}</button>
-          </div>
-          <div class="settings-tabs" role="tablist">
-            ${settingsTabs
-              .map(
-                (tb) =>
-                  `<button class="settings-tab-btn${activeTab === tb.id ? " active" : ""}" type="button" role="tab" aria-selected="${activeTab === tb.id ? "true" : "false"}" data-settings-tab="${tb.id}" ${saving ? "disabled" : ""}>${escapeHtml(tb.label)}</button>`
-              )
-              .join("")}
-          </div>
-          <div class="settings-tab-body" role="tabpanel">
+      <div class="settings-page${appearanceOnly ? " appearance-only" : ""}" role="dialog" aria-modal="true">
+        <div class="settings-mobile-head">
+          <div class="modal-title">${appearanceOnly ? t("外观主题") : t("应用设置")}</div>
+          <button id="settings-close-x-btn" class="ghost-icon-btn modal-close-x" type="button" aria-label="${tHtml("关闭")}" title="${tHtml("关闭")}" ${saving ? "disabled" : ""}>${ICON_WIN_CLOSE}</button>
+        </div>
+        <div class="settings-tabs" role="tablist">
+          ${settingsTabs
+            .map(
+              (tb) =>
+                `<button class="settings-tab-btn${activeTab === tb.id ? " active" : ""}" type="button" role="tab" aria-selected="${activeTab === tb.id ? "true" : "false"}" data-settings-tab="${tb.id}" ${saving ? "disabled" : ""}>${escapeHtml(tb.label)}</button>`
+            )
+            .join("")}
+        </div>
+        <div class="settings-page-scroll" role="tabpanel">
+          <div class="settings-page-content">
             ${tabBodyHtml}
-          </div>
-          ${modal.error ? `<div id="modal-error-box" class="update-error-box" role="alert">${escapeHtml(tBackend(modal.error))}</div>` : ""}
-          <div class="modal-footer">
-            <button id="modal-cancel-btn" class="btn" type="button" ${saving ? "disabled" : ""}>${tHtml("取消")}</button>
-            <button id="modal-confirm-btn" class="btn primary" type="button" ${saving ? "disabled" : ""}>${saving ? t("保存中...") : t("保存")}</button>
+            ${modal.error ? `<div id="modal-error-box" class="update-error-box" role="alert">${escapeHtml(tBackend(modal.error))}</div>` : ""}
+            <div class="modal-footer">
+              <button id="modal-cancel-btn" class="btn" type="button" ${saving ? "disabled" : ""}>${tHtml("取消")}</button>
+              <button id="modal-confirm-btn" class="btn primary" type="button" ${saving ? "disabled" : ""}>${saving ? t("保存中...") : t("保存")}</button>
+            </div>
           </div>
         </div>
       </div>
@@ -11021,30 +11080,14 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         ? `
           <div class="setting-field">
             <label class="modal-desc" for="brain-local-pick-select">${tHtml("从已同步公网 API 选用")}</label>
-            <select id="brain-local-pick-select" class="modal-input" ${saving ? "disabled" : ""}>
-              <option value="${MOBILE_BRAIN_AGENT_ID}" ${bModal.localBrainIdDraft === MOBILE_BRAIN_AGENT_ID ? "selected" : ""}>${tHtml("自定义 / 独立配置本机大脑")}</option>
-              ${selectableRemoteOrSharedBrains
-                .map(
-                  (c) =>
-                    `<option value="${escapeHtml(c.id)}" ${bModal.localBrainIdDraft === c.id ? "selected" : ""}>${escapeHtml(`${c.name} · ${c.model || c.baseUrl}`)}</option>`
-                )
-                .join("")}
-            </select>
+            ${glassSelectHtml("brain-local-pick-select", [{ value: MOBILE_BRAIN_AGENT_ID, label: tHtml("自定义 / 独立配置本机大脑") }, ...selectableRemoteOrSharedBrains.map((c) => ({ value: c.id, label: escapeHtml(`${c.name} · ${c.model || c.baseUrl}`) }))], bModal.localBrainIdDraft, saving)}
           </div>
         `
         : "";
     const modelOptionsHtml =
       bModal.fetchedModels.length > 0
         ? `
-          <select id="brain-model-select" class="modal-input ext-model-select" ${saving || fetchingModels ? "disabled" : ""}>
-            <option value="">${tHtml("从拉取的 {0} 个模型中快速选择…", bModal.fetchedModels.length)}</option>
-            ${bModal.fetchedModels
-              .map(
-                (m) =>
-                  `<option value="${escapeHtml(m)}" ${bModal.modelDraft === m ? "selected" : ""}>${escapeHtml(m)}</option>`
-              )
-              .join("")}
-          </select>
+          ${glassSelectHtml("brain-model-select", [{ value: "", label: tHtml("从拉取的 {0} 个模型中快速选择…", bModal.fetchedModels.length) }, ...bModal.fetchedModels.map((m) => ({ value: m, label: escapeHtml(m) }))], bModal.fetchedModels.includes(bModal.modelDraft) ? bModal.modelDraft : "", saving || fetchingModels, "ext-model-select")}
         `
         : "";
     const macPermsHtml =
@@ -11139,11 +11182,11 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       <div class="cu-grid-row">
         <div class="cu-field">
           <label class="modal-desc" for="cu-approval-select">${tHtml("安全审批策略")}</label>
-          <select id="cu-approval-select" class="modal-input" ${saving ? "disabled" : ""}>
-            <option value="auto_gui_ask_shell" ${bModal.cuApprovalModeDraft === "auto_gui_ask_shell" ? "selected" : ""}>${tHtml("键鼠自动 · Shell/写文件审批（推荐）")}</option>
-            <option value="always_ask" ${bModal.cuApprovalModeDraft === "always_ask" ? "selected" : ""}>${tHtml("每步操作前都确认")}</option>
-            <option value="auto_all" ${bModal.cuApprovalModeDraft === "auto_all" ? "selected" : ""}>${tHtml("全部自动执行（仅黑名单拦截）")}</option>
-          </select>
+          ${glassSelectHtml("cu-approval-select", [
+            { value: "auto_gui_ask_shell", label: tHtml("键鼠自动 · Shell/写文件审批（推荐）") },
+            { value: "always_ask", label: tHtml("每步操作前都确认") },
+            { value: "auto_all", label: tHtml("全部自动执行（仅黑名单拦截）") },
+          ], bModal.cuApprovalModeDraft, saving)}
         </div>
         <div class="cu-field cu-field-sm">
           <label class="modal-desc" for="cu-max-steps-input">${tHtml("单次最大轮次（0 = 不限）")}</label>
@@ -11244,10 +11287,10 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             <input id="mcp-srv-name" class="modal-input" maxlength="40" placeholder="${tHtml("扩展名称（如：Playwright）")}" value="${escapeHtml(bModal.mcpNameDraft)}" ${saving ? "disabled" : ""} />
           </div>
           <div class="cu-field cu-field-sm">
-            <select id="mcp-srv-transport" class="modal-input" ${saving ? "disabled" : ""}>
-              <option value="stdio" ${bModal.mcpTransportDraft === "stdio" ? "selected" : ""}>Stdio</option>
-              <option value="http" ${bModal.mcpTransportDraft === "http" ? "selected" : ""}>HTTP</option>
-            </select>
+            ${glassSelectHtml("mcp-srv-transport", [
+              { value: "stdio", label: "Stdio" },
+              { value: "http", label: "HTTP" },
+            ], bModal.mcpTransportDraft, saving)}
           </div>
         </div>
         ${
@@ -11409,10 +11452,10 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           </div>
           <div class="cu-field cu-field-sm">
             <label class="modal-desc" for="gw-pool-strategy-select">${tHtml("调度策略")}</label>
-            <select id="gw-pool-strategy-select" class="modal-input" ${saving ? "disabled" : ""}>
-              <option value="round_robin" ${bModal.gwPoolStrategyDraft === "round_robin" ? "selected" : ""}>${tHtml("轮询负载均衡")}</option>
-              <option value="failover" ${bModal.gwPoolStrategyDraft === "failover" ? "selected" : ""}>${tHtml("顺序主备兜底")}</option>
-            </select>
+            ${glassSelectHtml("gw-pool-strategy-select", [
+              { value: "round_robin", label: tHtml("轮询负载均衡") },
+              { value: "failover", label: tHtml("顺序主备兜底") },
+            ], bModal.gwPoolStrategyDraft, saving)}
           </div>
         </div>
         <div class="setting-field">
@@ -11582,15 +11625,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     const modelOptionsHtml =
       eModal.fetchedModels.length > 0
         ? `
-          <select id="ext-agent-model-select" class="modal-input ext-model-select" ${saving || fetchingModels ? "disabled" : ""}>
-            <option value="">${tHtml("从拉取的 {0} 个模型中快速选择…", eModal.fetchedModels.length)}</option>
-            ${eModal.fetchedModels
-              .map(
-                (m) =>
-                  `<option value="${escapeHtml(m)}" ${eModal.modelDraft === m ? "selected" : ""}>${escapeHtml(m)}</option>`
-              )
-              .join("")}
-          </select>
+          ${glassSelectHtml("ext-agent-model-select", [{ value: "", label: tHtml("从拉取的 {0} 个模型中快速选择…", eModal.fetchedModels.length) }, ...eModal.fetchedModels.map((m) => ({ value: m, label: escapeHtml(m) }))], eModal.fetchedModels.includes(eModal.modelDraft) ? eModal.modelDraft : "", saving || fetchingModels, "ext-model-select")}
         `
         : "";
 
@@ -11695,14 +11730,11 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         ? t("通用(204)")
         : (providerMap.get(testTargetProviderId) ?? testTargetProviderId);
     const testTargetOptions = [
-      `<option value="generic" ${testTargetProviderId === "generic" ? "selected" : ""}>${tHtml("通用(204)")}</option>`,
+      { value: "generic", label: tHtml("通用(204)") },
       ...state.providers
         .filter((p) => p.id !== "external")
-        .map(
-          (p) =>
-            `<option value="${escapeHtml(p.id)}" ${testTargetProviderId === p.id ? "selected" : ""}>${escapeHtml(localizeProviderShortName(p))}</option>`
-        ),
-    ].join("");
+        .map((p) => ({ value: p.id, label: escapeHtml(localizeProviderShortName(p)) })),
+    ];
     const manualCount = ppModal.proxiesDraft
       .split(/\r?\n/)
       .map((s) => s.trim())
@@ -11778,30 +11810,14 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                   <div class="relay-proxy-grid">
                     <div>
                       <label class="modal-desc" for="relay-pool-select">${tHtml("选择中转代理池或手填节点")}</label>
-                      <select id="relay-pool-select" class="modal-input modal-select" ${relayBusy ? "disabled" : ""}>
-                        <option value="" ${!relayPool ? "selected" : ""}>${tHtml("手填节点地址")}</option>
-                        ${pools
-                          .map(
-                            (p) =>
-                              `<option value="${escapeHtml(p.id)}" ${ppModal.relayPoolIdDraft === p.id ? "selected" : ""}>${tHtml("代理池 · {0}", escapeHtml(p.name))}</option>`
-                          )
-                          .join("")}
-                      </select>
+                      ${glassSelectHtml("relay-pool-select", [{ value: "", label: tHtml("手填节点地址") }, ...pools.map((p) => ({ value: p.id, label: tHtml("代理池 · {0}", escapeHtml(p.name)) }))], relayPool ? ppModal.relayPoolIdDraft : "", relayBusy)}
                     </div>
                     ${
                       relayPool
                         ? `
                           <div>
                             <label class="modal-desc" for="relay-node-select">${tHtml("前置池内节点（可选）")}</label>
-                            <select id="relay-node-select" class="modal-input modal-select" ${relayBusy ? "disabled" : ""}>
-                              <option value="" ${!ppModal.relayNodeIdDraft ? "selected" : ""}>${tHtml("自动选择池内首个可用节点")}</option>
-                              ${relayPoolNodeOpts
-                                .map(
-                                  (opt) =>
-                                    `<option value="${escapeHtml(opt.id)}" ${ppModal.relayNodeIdDraft === opt.id ? "selected" : ""}>${escapeHtml(opt.label)}</option>`
-                                )
-                                .join("")}
-                            </select>
+                            ${glassSelectHtml("relay-node-select", [{ value: "", label: tHtml("自动选择池内首个可用节点") }, ...relayPoolNodeOpts.map((opt) => ({ value: opt.id, label: escapeHtml(opt.label) }))], ppModal.relayNodeIdDraft, relayBusy)}
                           </div>
                         `
                         : `
@@ -11852,7 +11868,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                     <button class="pool-source-tab ${activeTab === "manual" ? "active" : ""}" data-pool-source-tab="manual" type="button" role="tab" aria-selected="${activeTab === "manual"}" ${busyPool ? "disabled" : ""}>${tHtml("手动节点")} <span id="pool-manual-count">(${manualCount})</span></button>
                   </div>
                   <div class="pool-source-actions">
-                    <select id="pool-test-target-select" class="mini-select" title="${escapeHtml(t("选择测速目标平台"))}" ${busyPool ? "disabled" : ""}>${testTargetOptions}</select>
+                    ${glassSelectHtml("pool-test-target-select", testTargetOptions, testTargetProviderId, busyPool, "mini-glass-select")}
                     <button id="pool-test-btn" class="btn mini-test-btn" type="button" title="${escapeHtml(t("按「{0}」入口真实测速", testTargetShortName))}" ${busyPool ? "disabled" : ""}>${testing ? t("测速中...") : t("测速")}</button>
                   </div>
                 </div>
@@ -16895,10 +16911,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
         </div>
       </div>
     </div>
-      ${
-        mobileGroupToolsOpen
-          ? `
-        <div class="wx-mob-group-tools-drawer">
+      <div class="group-tools-menu${mobileGroupToolsOpen ? " open" : ""}" aria-hidden="${mobileGroupToolsOpen ? "false" : "true"}">
           <div class="group-member-bar">
             ${groupByMemberCategory(state, memberEntries)
               .map(
@@ -16961,10 +16974,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
                 `
             }
           </div>
-        </div>
-      `
-          : ""
-      }
+      </div>
   `;
 
   return `
@@ -17049,7 +17059,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
           }
           `
             : `
-        <div class="group-plus-panel ${groupPlusPanelOpen ? "open" : ""} ${groupPlusPanelAnimate ? "panel-anim" : ""}">
+        <div class="group-plus-menu${groupPlusPanelOpen ? " open" : ""}" aria-hidden="${groupPlusPanelOpen ? "false" : "true"}">
           <div class="group-plus-actions">
             <button id="group-attach-btn" class="group-plus-action" type="button" ${groupSending ? "disabled" : ""}><span class="group-plus-action-icon">＋</span><span>${tHtml("图片 / 文件")}</span></button>
             <button id="group-template-btn" class="group-plus-action" type="button"><span class="group-plus-action-icon">${ICON_TEMPLATE}</span><span>${tHtml("快捷指令")}</span></button>
@@ -17175,6 +17185,246 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
       </div>
     </main>
   `;
+}
+
+
+// ===== 群聊闪烁统一修复 =====
+// 共同根源：render() 整页 innerHTML 重建 + 后端状态事件频繁触发，
+// 每次重建都让图片重解码、backdrop-filter 大面积重绘、入场动画重播、
+// 滚动位置恢复跳变。修法：状态事件只局部 patch 变化的节点，
+// 未变化的消息节点原样保留（监听/图片/合成层都不动）。
+
+function groupMsgNodeKey(el: Element): string {
+  const mid = (el as HTMLElement).dataset?.msgId;
+  if (mid) return `msg:${mid}`;
+  return `${el.className}|${(el.textContent ?? "").trim().slice(0, 80)}`;
+}
+
+function normalizedNodeHtml(el: Element): string {
+  const clone = el.cloneNode(true) as Element;
+  // 已水合的缓存媒体 src 不参与比较，避免图片加载完又被替换闪一下
+  clone.querySelectorAll("[data-cache-file]").forEach((n) => n.removeAttribute("src"));
+  if (clone.hasAttribute("data-cache-file")) clone.removeAttribute("src");
+  return clone.outerHTML;
+}
+
+/** 按 data-msg-id 对账消息列表，只替换真正变化的节点，返回新增/替换的根节点。 */
+function patchGroupMessagesHtml(container: HTMLElement, html: string): HTMLElement[] {
+  const tpl = document.createElement("template");
+  tpl.innerHTML = html;
+  const nextChildren = Array.from(tpl.content.children) as HTMLElement[];
+  const existing = new Map<string, HTMLElement[]>();
+  Array.from(container.children).forEach((child) => {
+    const key = groupMsgNodeKey(child);
+    const queue = existing.get(key);
+    if (queue) queue.push(child as HTMLElement);
+    else existing.set(key, [child as HTMLElement]);
+  });
+  const changed: HTMLElement[] = [];
+  let cursor: ChildNode | null = container.firstChild;
+  // 跳过纯文本节点（模板空白），游标只对齐元素节点
+  const advanceCursor = () => {
+    while (cursor && cursor.nodeType !== Node.ELEMENT_NODE) cursor = cursor.nextSibling;
+  };
+  for (const next of nextChildren) {
+    const queue = existing.get(groupMsgNodeKey(next));
+    const prev = queue?.shift();
+    advanceCursor();
+    if (prev && normalizedNodeHtml(prev) === normalizedNodeHtml(next)) {
+      if (cursor !== prev) container.insertBefore(prev, cursor);
+      cursor = prev.nextSibling;
+    } else {
+      if (prev) prev.replaceWith(next);
+      else container.insertBefore(next, cursor);
+      changed.push(next);
+      cursor = next.nextSibling;
+    }
+  }
+  existing.forEach((queue) => queue.forEach((el) => el.remove()));
+  return changed;
+}
+
+/** @成员/自动/分类选择只切 class + 更新提示，不整页重绘。 */
+function syncGroupTargetChipsInDom(): void {
+  if (!snapshot?.activeGroupId) return;
+  const gid = snapshot.activeGroupId;
+  const group = snapshot.groupChats.find((g) => g.id === gid);
+  if (!group) return;
+  const targets = (groupTargets[gid] ?? []).filter((t) =>
+    group.members.some((m) => sameAccountKey(m, t))
+  );
+  const autos = groupAutoChannels[gid] ?? [];
+  document.querySelector('[data-group-target="all"]')?.classList.toggle(
+    "active",
+    targets.length === 0 && autos.length === 0
+  );
+  document.querySelectorAll<HTMLElement>("[data-group-target-provider]").forEach((btn) => {
+    const idx = targets.findIndex(
+      (t) => t.providerId === btn.dataset.groupTargetProvider && t.uuid === btn.dataset.groupTargetUuid
+    );
+    btn.classList.toggle("active", idx >= 0);
+    // 评审流顺序前缀
+    const label = btn.textContent ?? "";
+    const bare = label.replace(/^\d+·/, "");
+    const mode = group.workflowMode ?? "parallel";
+    btn.textContent = mode === "review" && idx >= 0 ? `${idx + 1}·${bare}` : bare;
+  });
+  document.querySelectorAll<HTMLElement>("[data-group-target-auto]").forEach((btn) => {
+    btn.classList.toggle("active", autos.includes(btn.dataset.groupTargetAuto ?? ""));
+  });
+  document.querySelectorAll<HTMLElement>("[data-group-target-cat]").forEach((btn) => {
+    const catId = btn.dataset.groupTargetCat ?? "";
+    const catMembers = group.members.filter(
+      (m) => !resolveMemberMeta(snapshot!, m).loggedOut && resolveMemberCategory(snapshot!, m).id === catId
+    );
+    const allSelected =
+      catMembers.length > 0 && catMembers.every((cm) => targets.some((t) => sameAccountKey(t, cm)));
+    btn.classList.toggle("active", allSelected || autos.includes(catId));
+  });
+  const hintEl = document.querySelector<HTMLElement>("#group-target-hint");
+  if (hintEl) {
+    const composerMembers = group.members.map((m) => ({
+      key: m,
+      alias: resolveMemberMeta(snapshot!, m).alias,
+      providerShort: memberProviderTag(m.providerId),
+      categoryId: resolveMemberCategory(snapshot!, m).id,
+    }));
+    const autoLabels = autos
+      .map((id) => {
+        const cat = groupByMemberCategory(
+          snapshot!,
+          group.members.filter((m) => !resolveMemberMeta(snapshot!, m).loggedOut).map((m) => ({ key: m }))
+        ).find((c) => c.id === id);
+        return cat ? { id: cat.id, label: cat.label } : null;
+      })
+      .filter((x): x is { id: string; label: string } => Boolean(x));
+    const draft = document.querySelector<HTMLTextAreaElement>("#group-chat-input")?.value ?? "";
+    hintEl.textContent = formatComposerHintText(
+      draft,
+      targets,
+      composerMembers,
+      group.workflowMode ?? "parallel",
+      group.maxRelayHops ?? 2,
+      autoLabels
+    );
+  }
+}
+
+/** 模式/轮次/互看/退回只切 class；需要的控件不在 DOM 时返回 false 走整页渲染。 */
+function syncWorkflowControlsInDom(group: GroupChatRecord): boolean {
+  const mode = group.workflowMode ?? "parallel";
+  document.querySelectorAll<HTMLElement>("[data-workflow-mode]").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.workflowMode === mode);
+  });
+  const hops = group.maxRelayHops ?? 2;
+  document.querySelectorAll<HTMLElement>("[data-relay-hops]").forEach((btn) => {
+    btn.classList.toggle("active", Number(btn.dataset.relayHops) === hops);
+  });
+  const hopsInput = document.querySelector<HTMLInputElement>("#group-max-hops-input");
+  if (hopsInput && document.activeElement !== hopsInput) hopsInput.value = String(hops);
+  document.querySelectorAll<HTMLElement>("[data-toggle-cross-ctx]").forEach((btn) => {
+    btn.classList.toggle("active", group.crossMemberContext !== false);
+  });
+  document.querySelectorAll<HTMLElement>("[data-toggle-relay-return]").forEach((btn) => {
+    btn.classList.toggle("active", group.allowRelayReturn !== false);
+  });
+  const needsHops = mode === "a2a_relay" || mode === "commander";
+  const hopsGroup = document.querySelector<HTMLElement>(".workflow-hops-group");
+  if (needsHops && !hopsGroup) return false;
+  if (hopsGroup) hopsGroup.style.display = needsHops ? "" : "none";
+  const commanderSelect = document.querySelector<HTMLElement>("#group-commander-select");
+  if (mode === "commander" && !commanderSelect && group.members.length > 0) {
+    // 指挥官下拉此前未渲染（非指挥官模式），需要整页渲染补上
+    const anyModeBtn = document.querySelector("[data-workflow-mode]");
+    if (anyModeBtn && !document.querySelector(".group-plus-menu #group-commander-select")) return false;
+  }
+  if (commanderSelect) commanderSelect.style.display = mode === "commander" ? "" : "none";
+  const returnBtn = document.querySelector<HTMLElement>("[data-toggle-relay-return]");
+  if (mode === "a2a_relay" && !returnBtn) return false;
+  if (returnBtn) returnBtn.style.display = mode === "a2a_relay" ? "" : "none";
+  return true;
+}
+
+/** 引用条局部增删，不整页重绘。 */
+function patchGroupQuoteBar(mid: string | null): void {
+  const box = document.querySelector<HTMLElement>(".composer-input-box");
+  if (!box || !snapshot?.activeGroupId) return;
+  box.querySelector(".group-quote-bar")?.remove();
+  if (!mid) return;
+  const group = snapshot.groupChats.find((g) => g.id === snapshot!.activeGroupId);
+  const msg = group?.messages.find((m) => m.id === mid);
+  if (!group || !msg) return;
+  const bar = document.createElement("div");
+  bar.className = "group-quote-bar";
+  bar.innerHTML = `<span class="group-quote-bar-text">${tHtml("引用")} <strong>${escapeHtml(msg.role === "user" ? t("我") : resolveGroupMessageSenderName(snapshot, msg))}</strong>：${escapeHtml(msg.content.replace(/\s+/g, " ").trim().slice(0, 120))}</span><button id="group-quote-clear-btn" class="group-quote-clear" type="button" title="${tHtml("取消引用")}" aria-label="${tHtml("取消引用")}">×</button>`;
+  box.prepend(bar);
+  bar.querySelector("#group-quote-clear-btn")?.addEventListener("click", () => {
+    if (!snapshot?.activeGroupId) return;
+    groupReplyToMsgId[snapshot.activeGroupId] = null;
+    patchGroupQuoteBar(null);
+  });
+}
+
+/**
+ * 后端状态事件到移动端群聊页的局部 patch：
+ * 消息按 id 对账、状态槽/停止按钮/成员条状态只在变化时更新，
+ * 顶栏、菜单、输入栏 DOM 全部保留。返回 false 表示需整页渲染。
+ */
+function patchMobileGroupStateInDom(nextGroup: GroupChatRecord): boolean {
+  if (!snapshot) return false;
+  const container = document.querySelector<HTMLElement>(
+    `.group-messages[data-chat-scroll-key="group:${CSS.escape(nextGroup.id)}"]`
+  );
+  if (!container) return false;
+  const scrollKey = `group:${nextGroup.id}`;
+  const atBottom = chatScrollStates[scrollKey]?.atBottom ?? true;
+  const memberAliases = computeGroupMemberAliasesForRender(snapshot, nextGroup);
+  const changed = patchGroupMessagesHtml(
+    container,
+    renderGroupMessagesHtml(snapshot, nextGroup, memberAliases)
+  );
+  for (const root of changed) {
+    bindGroupMessageRegionEvents(snapshot, root);
+  }
+  if (changed.length > 0) hydrateCachedMediaElements();
+  const liveSlot = document.querySelector<HTMLElement>("#group-live-status-slot");
+  if (liveSlot) {
+    const nextLive = renderGroupLiveStatusSlotHtml(snapshot, nextGroup);
+    if (liveSlot.innerHTML !== nextLive) {
+      liveSlot.innerHTML = nextLive;
+      bindGroupLiveStatusEvents();
+    }
+  }
+  document.querySelectorAll<HTMLElement>(".wx-toolbar-stop-wrap").forEach((wrap) => {
+    const nextStop = renderGroupStopButtonHtml(nextGroup);
+    if (wrap.innerHTML !== nextStop) {
+      wrap.innerHTML = nextStop;
+      bindGroupLiveStatusEvents();
+    }
+  });
+  // 成员条忙碌/待授权状态只切 class，不重建成员条
+  document.querySelectorAll<HTMLElement>(".group-member-chip[data-jump-uuid]").forEach((chip) => {
+    const uuid = chip.dataset.jumpUuid ?? "";
+    const pid = chip.dataset.jumpProvider ?? "";
+    const isBusy = nextGroup.messages.some(
+      (m) =>
+        (m.status === "queued" || m.status === "sending" || m.status === "streaming") &&
+        m.sender?.uuid === uuid &&
+        m.sender?.providerId === pid
+    );
+    const isWarn = nextGroup.messages.some(
+      (m) => m.status === "needs_auth" && m.sender?.uuid === uuid && m.sender?.providerId === pid
+    );
+    chip.classList.toggle("busy", isBusy && !isWarn);
+    chip.classList.toggle("warn", isWarn);
+  });
+  const titleEl = document.querySelector<HTMLElement>(".wx-mob-group-title");
+  if (titleEl && titleEl.textContent !== nextGroup.name) titleEl.textContent = nextGroup.name;
+  const countEl = document.querySelector<HTMLElement>(".wx-mob-group-center .wx-group-count-txt");
+  if (countEl) countEl.textContent = `(${nextGroup.members.length})`;
+  if (!syncWorkflowControlsInDom(nextGroup)) return false;
+  if (atBottom) setChatScrollTopProgrammatically(container, container.scrollHeight, true);
+  return true;
 }
 
 function render(): void {
@@ -17335,7 +17585,7 @@ function render(): void {
   if (isMobile) {
     syncDesktopNoticeAutoDismiss(snapshot);
     if (showMobileGroupStage) {
-      root.innerHTML = `
+      const nextGroupHtml = `
         <div class="mobile-shell wx-mobile mobile-group-page">
           <div class="lg-blobs lg-blobs-mobile" aria-hidden="true">
             <div class="lg-blob lg-blob-1"></div>
@@ -17348,7 +17598,16 @@ function render(): void {
           ${renderModal(snapshot, provider)}
         </div>
       `;
+      if (nextGroupHtml === lastRenderedMobileGroupHtml && root.firstElementChild) {
+        // 内容没变：不重建 DOM、不重绑事件，避免图片重解码与模糊重绘闪烁
+        lastRenderedModalKind = modal.kind;
+        shouldAnimateModal = false;
+        return;
+      }
+      lastRenderedMobileGroupHtml = nextGroupHtml;
+      root.innerHTML = nextGroupHtml;
     } else {
+      lastRenderedMobileGroupHtml = "";
       const mobileBodyHtml =
         mobileTab === "messages"
           ? renderMobileMessagesTab(snapshot)
@@ -17384,6 +17643,7 @@ function render(): void {
       `;
     }
   } else {
+    lastRenderedMobileGroupHtml = "";
     syncDesktopNoticeAutoDismiss(snapshot);
     const activeExtTab = findDesktopExtensionTab(desktopTab);
     const fullWidthExtStage = Boolean(activeExtTab?.fullWidthStage);
@@ -17978,7 +18238,7 @@ function bindGroupMessageRegionEvents(
       const mid = btn.dataset.quoteGroupMsgId ?? "";
       if (!mid) return;
       groupReplyToMsgId[state.activeGroupId] = mid;
-      rerenderPreservingScroll();
+      patchGroupQuoteBar(mid);
       const input = document.querySelector<HTMLTextAreaElement>("#group-chat-input");
       if (input) {
         input.focus();
@@ -18273,6 +18533,7 @@ function bindImageViewerGestures(): void {
     });
   }
   img.addEventListener("pointerdown", (ev) => {
+    img.classList.remove("zoom-anim");
     img.setPointerCapture(ev.pointerId);
     pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
     if (pointers.size === 2) {
@@ -18293,7 +18554,7 @@ function bindImageViewerGestures(): void {
       if (scale === 1) { tx = 0; ty = 0; }
       img.classList.add("zoom-anim");
       apply();
-      window.setTimeout(() => img.classList.remove("zoom-anim"), 220);
+      window.setTimeout(() => img.classList.remove("zoom-anim"), 280);
       lastTap = 0;
       dragAxis = "";
     } else {
@@ -18305,6 +18566,7 @@ function bindImageViewerGestures(): void {
     if (!prev) return;
     pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
     if (pointers.size === 2 && pinchDist > 0) {
+      img.classList.remove("zoom-anim");
       const [a, b] = [...pointers.values()];
       const dist = Math.hypot(a.x - b.x, a.y - b.y);
       scale = Math.max(1, Math.min(5, pinchScale * (dist / pinchDist)));
@@ -18347,6 +18609,14 @@ function bindImageViewerGestures(): void {
   const release = (ev: PointerEvent) => {
     const wasSingle = pointers.size === 1 && pointers.has(ev.pointerId);
     pointers.delete(ev.pointerId);
+    if (pointers.size === 1) {
+      // 双指缩放抬起一指：剩余手指重新锚定，后续平移不跳变
+      const [rest] = [...pointers.values()];
+      dragStartX = lastMoveX = rest.x;
+      dragStartY = lastMoveY = rest.y;
+      dragDX = 0; dragDY = 0; dragAxis = ""; pinchDist = 0;
+      lastTap = 0;
+    }
     if (!wasSingle || scale > 1 || !dragAxis) {
       if (pointers.size === 0) { dragAxis = ""; setDragFade(0); }
       return;
@@ -18404,16 +18674,27 @@ function bindImageViewerGestures(): void {
   }, { passive: false });
 }
 
-/* + 弹窗移出输入栏 DOM：输入栏带 backdrop-filter 时会成为 backdrop root，
-   截断子元素弹窗的模糊采样，之前只能在弹窗打开时关掉输入栏模糊，
-   导致输入栏变透明。把弹窗挂到 stage 下，两边模糊互不影响、都不变。 */
+/* 群聊 + 弹窗（重做）：常驻 DOM 挂 stage 下（输入栏 backdrop-filter
+   会截断子元素模糊采样），点 + 只切 class 位移开合，不全页重绘、不闪烁；
+   输入法弹出/打开弹窗都不改输入栏材质与宽度。 */
 let groupComposerResizeObserver: ResizeObserver | null = null;
-function relocateGroupPlusPanel(): void {
-  const panel = document.querySelector<HTMLElement>(".group-plus-panel.open");
+function syncGroupPlusMenu(): void {
+  const menu = document.querySelector<HTMLElement>(".group-plus-menu");
+  menu?.classList.toggle("open", groupPlusPanelOpen);
+  menu?.setAttribute("aria-hidden", groupPlusPanelOpen ? "false" : "true");
+  document.querySelector("#group-plus-btn")?.classList.toggle("open", groupPlusPanelOpen);
+}
+function closeGroupPlusMenu(): void {
+  if (!groupPlusPanelOpen) return;
+  groupPlusPanelOpen = false;
+  syncGroupPlusMenu();
+}
+function mountGroupPlusMenu(): void {
+  const menu = document.querySelector<HTMLElement>(".group-plus-menu");
   const stage = document.querySelector<HTMLElement>(".group-chat-stage");
   const composer = stage?.querySelector<HTMLElement>(".group-composer");
-  if (!panel || !stage || !composer) return;
-  if (panel.parentElement !== stage) stage.appendChild(panel);
+  if (!menu || !stage || !composer) return;
+  if (menu.parentElement !== stage) stage.appendChild(menu);
   const syncComposerBox = () => {
     stage.style.setProperty("--group-composer-h", `${composer.offsetHeight}px`);
     const bottom = Number.parseFloat(window.getComputedStyle(composer).bottom) || 10;
@@ -18428,6 +18709,7 @@ function relocateGroupPlusPanel(): void {
 }
 
 function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
+  bindGlassSelects();
   const openAccountModal = async () => {
     if (modal.kind !== "none") return;
     const acct = snapshot?.cloudAccount;
@@ -20071,10 +20353,39 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     render();
   });
 
-  document.querySelector("#mobile-group-tools-toggle-btn")?.addEventListener("click", () => {
+  // 三个点菜单重做：常驻 DOM + class 位移开合，不全页重绘、不闪烁
+  const syncGroupToolsMenu = () => {
+    const menu = document.querySelector<HTMLElement>(".group-tools-menu");
+    menu?.classList.toggle("open", mobileGroupToolsOpen);
+    menu?.setAttribute("aria-hidden", mobileGroupToolsOpen ? "false" : "true");
+    document.querySelector("#mobile-group-tools-toggle-btn")?.classList.toggle("active", mobileGroupToolsOpen);
+  };
+  document.querySelector("#mobile-group-tools-toggle-btn")?.addEventListener("click", (ev) => {
+    ev.stopPropagation();
     mobileGroupToolsOpen = !mobileGroupToolsOpen;
-    rerenderPreservingScroll();
+    syncGroupToolsMenu();
   });
+  if (!groupToolsOutsideCloseBound) {
+    groupToolsOutsideCloseBound = true;
+    document.addEventListener("pointerdown", (ev) => {
+      if (!mobileGroupToolsOpen) return;
+      const target = ev.target as HTMLElement | null;
+      if (target?.closest(".group-tools-menu") || target?.closest("#mobile-group-tools-toggle-btn")) return;
+      mobileGroupToolsOpen = false;
+      const menu = document.querySelector<HTMLElement>(".group-tools-menu");
+      menu?.classList.remove("open");
+      menu?.setAttribute("aria-hidden", "true");
+      document.querySelector("#mobile-group-tools-toggle-btn")?.classList.remove("active");
+    }, true);
+    document.addEventListener("keydown", (ev) => {
+      if (ev.key !== "Escape" || !mobileGroupToolsOpen) return;
+      mobileGroupToolsOpen = false;
+      const menu = document.querySelector<HTMLElement>(".group-tools-menu");
+      menu?.classList.remove("open");
+      menu?.setAttribute("aria-hidden", "true");
+      document.querySelector("#mobile-group-tools-toggle-btn")?.classList.remove("active");
+    });
+  }
 
   document.querySelectorAll<HTMLElement>("[data-group-font-delta]").forEach((btn) => {
     btn.addEventListener("click", (ev) => {
@@ -20507,7 +20818,39 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
 
   document.querySelector<HTMLInputElement>("#group-search-input")?.addEventListener("input", (ev) => {
     groupSearchQuery = (ev.currentTarget as HTMLInputElement).value;
-    rerenderPreservingScroll();
+    const gid = state.activeGroupId;
+    const group = gid ? state.groupChats.find((g) => g.id === gid) : undefined;
+    const container = gid
+      ? document.querySelector<HTMLElement>(
+          `.group-messages[data-chat-scroll-key="group:${CSS.escape(gid)}"]`
+        )
+      : null;
+    if (!group || !container) {
+      rerenderPreservingScroll();
+      return;
+    }
+    const aliases = computeGroupMemberAliasesForRender(state, group);
+    const changed = patchGroupMessagesHtml(
+      container,
+      renderGroupMessagesHtml(state, group, aliases)
+    );
+    for (const root of changed) bindGroupMessageRegionEvents(state, root);
+    if (changed.length > 0) hydrateCachedMediaElements();
+    const page = chatPage(state, `group:${group.id}`, group.messages, groupSearchQuery.trim().toLowerCase());
+    let countEl = document.querySelector<HTMLElement>(".chat-search-count");
+    if (groupSearchQuery.trim()) {
+      if (!countEl) {
+        countEl = document.createElement("span");
+        countEl.className = "chat-search-count";
+        document.querySelector(".chat-search-bar")?.insertBefore(
+          countEl,
+          document.querySelector("#group-search-clear-btn")
+        );
+      }
+      countEl.textContent = t("匹配 {0} / {1}", page.visible, page.total);
+    } else {
+      countEl?.remove();
+    }
   });
 
   document.querySelector("#group-search-clear-btn")?.addEventListener("click", () => {
@@ -20575,7 +20918,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       const mid = btn.dataset.quoteGroupMsgId ?? "";
       if (!mid) return;
       groupReplyToMsgId[state.activeGroupId] = mid;
-      rerenderPreservingScroll();
+      patchGroupQuoteBar(mid);
       const input = document.querySelector<HTMLTextAreaElement>("#group-chat-input");
       if (input) {
         input.focus();
@@ -20586,7 +20929,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   document.querySelector("#group-quote-clear-btn")?.addEventListener("click", () => {
     if (!state.activeGroupId) return;
     groupReplyToMsgId[state.activeGroupId] = null;
-    rerenderPreservingScroll();
+    patchGroupQuoteBar(null);
   });
 
   document.querySelectorAll<HTMLButtonElement>("[data-copy-group-msg-id]").forEach((btn) => {
@@ -20696,6 +21039,9 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       const mode = btn.dataset.workflowMode as GroupWorkflowMode | undefined;
       const activeGroup = state.groupChats.find((g) => g.id === state.activeGroupId);
       if (!mode || !activeGroup || (activeGroup.workflowMode ?? "parallel") === mode) return;
+      document.querySelectorAll<HTMLElement>("[data-workflow-mode]").forEach((b) => {
+        b.classList.toggle("active", b.dataset.workflowMode === mode);
+      });
       await callCommand("update_group_workflow", {
         groupId: activeGroup.id,
         workflowMode: mode,
@@ -20728,6 +21074,9 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       if (!activeGroup || !Number.isFinite(hops) || (activeGroup.maxRelayHops ?? 2) === hops) {
         return;
       }
+      document.querySelectorAll<HTMLElement>("[data-relay-hops]").forEach((b) => {
+        b.classList.toggle("active", Number(b.dataset.relayHops) === hops);
+      });
       await callCommand("update_group_workflow", {
         groupId: activeGroup.id,
         workflowMode: activeGroup.workflowMode ?? "a2a_relay",
@@ -20757,6 +21106,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       const activeGroup = state.groupChats.find((g) => g.id === state.activeGroupId);
       if (!activeGroup) return;
       const cur = activeGroup.allowRelayReturn !== false;
+      btn.classList.toggle("active", !cur);
       await callCommand("update_group_workflow", {
         groupId: activeGroup.id,
         workflowMode: activeGroup.workflowMode ?? "a2a_relay",
@@ -20786,6 +21136,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       const activeGroup = state.groupChats.find((g) => g.id === state.activeGroupId);
       if (!activeGroup) return;
       const current = activeGroup.crossMemberContext !== false;
+      btn.classList.toggle("active", !current);
       await callCommand("update_group_workflow", {
         groupId: activeGroup.id,
         workflowMode: activeGroup.workflowMode ?? "parallel",
@@ -20827,7 +21178,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     if (!state.activeGroupId) return;
     groupTargets[state.activeGroupId] = [];
     groupAutoChannels[state.activeGroupId] = [];
-    rerenderPreservingScroll();
+    syncGroupTargetChipsInDom();
   });
 
   document.querySelectorAll<HTMLElement>("[data-group-target-auto]").forEach((btn) => {
@@ -20847,7 +21198,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         );
       }
       groupAutoChannels[gid] = currentAuto;
-      rerenderPreservingScroll();
+      syncGroupTargetChipsInDom();
     });
   });
 
@@ -20880,7 +21231,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         groupTargets[gid] = current;
         groupAutoChannels[gid] = (groupAutoChannels[gid] ?? []).filter((c) => c !== catId);
       }
-      rerenderPreservingScroll();
+      syncGroupTargetChipsInDom();
     });
   });
 
@@ -20900,7 +21251,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         groupAutoChannels[gid] = (groupAutoChannels[gid] ?? []).filter((c) => c !== catId);
       }
       groupTargets[gid] = current;
-      rerenderPreservingScroll();
+      syncGroupTargetChipsInDom();
     });
   });
 
@@ -21146,22 +21497,23 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       if (!groupPlusPanelOpen) return;
       const target = ev.target as HTMLElement | null;
       if (!target) return;
-      if (target.closest(".group-plus-panel") || target.closest("#group-plus-btn")) return;
-      groupPlusPanelOpen = false;
-      groupPlusPanelAnimate = false;
+      if (target.closest(".group-plus-menu") || target.closest("#group-plus-btn")) return;
+      closeGroupPlusMenu();
       const suppress = (cev: Event) => { cev.preventDefault(); cev.stopPropagation(); };
       document.addEventListener("click", suppress, { capture: true, once: true });
       window.setTimeout(() => document.removeEventListener("click", suppress, true), 400);
-      render();
     }, true);
+    document.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape") closeGroupPlusMenu();
+    });
   }
-  document.querySelector("#group-plus-btn")?.addEventListener("click", () => {
+  document.querySelector("#group-plus-btn")?.addEventListener("click", (ev) => {
+    ev.stopPropagation();
     groupPlusPanelOpen = !groupPlusPanelOpen;
-    groupPlusPanelAnimate = groupPlusPanelOpen;
-    render();
-    groupPlusPanelAnimate = false;
+    syncGroupPlusMenu();
   });
   document.querySelector("#group-attach-btn")?.addEventListener("click", () => {
+    closeGroupPlusMenu();
     const gid = state.activeGroupId;
     if (!gid) return;
     void pickDesktopComposerFiles(groupAttachedFiles, gid, "#group-file-input", (msg) => {
@@ -21241,8 +21593,19 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       groupDrafts[gid] = "";
       groupAttachedFiles[gid] = [];
       groupReplyToMsgId[gid] = null;
-      render();
-      restoreScrollPosition();
+      // 发送只局部清输入区，不整页重绘（此前发送前后各闪一次）
+      const sendInputEl = document.querySelector<HTMLTextAreaElement>("#group-chat-input");
+      if (sendInputEl) {
+        sendInputEl.value = "";
+        autoResizeComposerTextarea(sendInputEl);
+      }
+      patchGroupQuoteBar(null);
+      document.querySelector(".composer-input-box .composer-attach-tray")?.remove();
+      const sendBtnEl = document.querySelector<HTMLButtonElement>("#group-send-btn");
+      if (sendBtnEl) {
+        sendBtnEl.disabled = true;
+        sendBtnEl.textContent = t("发送中…");
+      }
       ok = await callCommand("send_group_message", {
         groupId: gid,
         content: combinedContent,
@@ -21265,9 +21628,18 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         if (!groupReplyToMsgId[gid] && replyToId) {
           groupReplyToMsgId[gid] = replyToId;
         }
+        // 发送失败才整页渲染恢复草稿/附件/引用
+        render();
+        restoreScrollPosition();
+      } else {
+        const doneBtnEl = document.querySelector<HTMLButtonElement>("#group-send-btn");
+        if (doneBtnEl) {
+          doneBtnEl.disabled = false;
+          doneBtnEl.textContent = t("发送");
+        }
+        const attachBtnEl = document.querySelector<HTMLButtonElement>("#group-attach-btn");
+        if (attachBtnEl) attachBtnEl.disabled = false;
       }
-      render();
-      restoreScrollPosition();
     }
   };
 
@@ -21867,8 +22239,9 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       if (!nextTab || modal.tab === nextTab) return;
       modal.tab = nextTab;
       modalInnerScrollTops[".settings-tab-body"] = 0;
+      modalInnerScrollTops[".settings-page-scroll"] = 0;
       render();
-      const bodyEl = document.querySelector<HTMLElement>(".settings-tab-body");
+      const bodyEl = document.querySelector<HTMLElement>(".settings-page-scroll, .settings-tab-body");
       if (bodyEl) bodyEl.scrollTop = 0;
     });
   });
@@ -28312,7 +28685,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     if (ev.target === ev.currentTarget) void handleCloseModalClick();
   });
   bindImageViewerGestures();
-  relocateGroupPlusPanel();
+  mountGroupPlusMenu();
 
   document.querySelector("#modal-confirm-btn")?.addEventListener("click", async () => {
     const currentModal = modal;
@@ -28774,6 +29147,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     void openPromptTemplatesModal();
   });
   document.querySelector("#group-template-btn")?.addEventListener("click", () => {
+    closeGroupPlusMenu();
     void openPromptTemplatesModal();
   });
   document.querySelector("#direct-note-btn")?.addEventListener("click", () => {
@@ -28781,6 +29155,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     void setModal({ kind: "note-picker", target: "direct", query: "" });
   });
   document.querySelector("#group-note-btn")?.addEventListener("click", () => {
+    closeGroupPlusMenu();
     if (modal.kind !== "none") return;
     void setModal({ kind: "note-picker", target: "group", query: "" });
   });
@@ -29876,50 +30251,39 @@ async function bootstrap(): Promise<void> {
     }
     if (
       modal.kind === "none" &&
-      document.activeElement?.id === "group-chat-input" &&
       viewMode === "groups" &&
+      isMobilePlatform(nextSnapshot.platform) &&
+      !mobileGroupListOpen &&
       prevSnapshot &&
       prevSnapshot.activeGroupId &&
       prevSnapshot.activeGroupId === nextSnapshot.activeGroupId
     ) {
       const prevGroup = prevSnapshot.groupChats.find((g) => g.id === prevSnapshot.activeGroupId);
       const nextGroup = nextSnapshot.groupChats.find((g) => g.id === nextSnapshot.activeGroupId);
+      // 成员构成不变才局部 patch；模式/轮次/互看变化由 patch 内切 class 同步，
+      // 不再整页重绘（此前只有输入框聚焦时才局部更新，其余状态事件全闪）。
       const groupMetaSame =
         prevGroup &&
         nextGroup &&
-        prevGroup.name === nextGroup.name &&
         prevGroup.members.length === nextGroup.members.length &&
-        (prevGroup.workflowMode ?? "parallel") === (nextGroup.workflowMode ?? "parallel") &&
-        (prevGroup.maxRelayHops ?? 2) === (nextGroup.maxRelayHops ?? 2) &&
-        (prevGroup.crossMemberContext !== false) === (nextGroup.crossMemberContext !== false);
-      const msgContainer = nextGroup
-        ? document.querySelector<HTMLElement>(
-            `.group-messages[data-chat-scroll-key="group:${CSS.escape(nextGroup.id)}"]`
-          )
-        : null;
-      if (groupMetaSame && nextGroup && msgContainer) {
+        prevGroup.members.every((m, i) => sameAccountKey(m, nextGroup.members[i]));
+      if (groupMetaSame && nextGroup) {
         saveScrollPosition();
         acceptSnapshot(nextSnapshot);
         syncViewModeFromSnapshot(snapshot!);
         if (snapshot!.activeAccount || !snapshot!.switchingAccount) {
           optimisticSwitching = null;
         }
-        const memberAliases = computeGroupMemberAliasesForRender(snapshot!, nextGroup);
-        msgContainer.innerHTML = renderGroupMessagesHtml(snapshot!, nextGroup, memberAliases);
-        bindGroupMessageRegionEvents(snapshot!, msgContainer);
-        const liveSlot = document.querySelector<HTMLElement>("#group-live-status-slot");
-        if (liveSlot) {
-          liveSlot.innerHTML = renderGroupLiveStatusSlotHtml(snapshot!, nextGroup);
+        if (patchMobileGroupStateInDom(nextGroup)) {
+          bindChatMessageScrollTracking();
+          if (!(chatScrollStates[`group:${nextGroup.id}`]?.atBottom ?? true)) {
+            restoreScrollPosition();
+          }
+          // patch 已同步消息/状态/成员/模式，失焦不再整页重渲染闪一次
+          pendingFullRenderAfterBlur = false;
+          return;
         }
-        const stopWrap = document.querySelector<HTMLElement>(".wx-toolbar-stop-wrap");
-        if (stopWrap) {
-          stopWrap.innerHTML = renderGroupStopButtonHtml(nextGroup);
-        }
-        bindGroupLiveStatusEvents();
-        bindChatMessageScrollTracking();
-        restoreScrollPosition();
-        pendingFullRenderAfterBlur = true;
-        return;
+        // patch 发现缺控件（如指挥官下拉未渲染）时落到下方整页渲染
       }
     }
     if (
@@ -30937,32 +31301,8 @@ function renderImChannelsSettingsCard(
           : t("新建通道：{0}", isWx ? t("微信 iLink") : t("QQ 机器人"));
         const targetSelectHtml =
           ed.targetKind === "group"
-            ? `<select id="modal-im-target-select" class="modal-input" ${saving ? "disabled" : ""}>
-                ${
-                  state.groupChats.length
-                    ? state.groupChats
-                        .map(
-                          (g) =>
-                            `<option value="${escapeHtml(g.id)}" ${ed.targetGroupId === g.id ? "selected" : ""}>${escapeHtml(g.name)}</option>`
-                        )
-                        .join("")
-                    : `<option value="">${tHtml("未发现可用群聊")}</option>`
-                }
-              </select>`
-            : `<select id="modal-im-target-select" class="modal-input" ${saving ? "disabled" : ""}>
-                ${
-                  directOptions.length
-                    ? directOptions
-                        .map((d) => {
-                          const cur = ed.targetAccount
-                            ? `${ed.targetAccount.providerId}::${ed.targetAccount.uuid}`
-                            : "";
-                          return `<option value="${escapeHtml(d.val)}" ${cur === d.val ? "selected" : ""}>${escapeHtml(d.label)}</option>`;
-                        })
-                        .join("")
-                    : `<option value="">${tHtml("未发现可用账号")}</option>`
-                }
-              </select>`;
+            ? glassSelectHtml("modal-im-target-select", state.groupChats.length ? state.groupChats.map((g) => ({ value: g.id, label: escapeHtml(g.name) })) : [{ value: "", label: tHtml("未发现可用群聊") }], ed.targetGroupId ?? "", saving)
+            : glassSelectHtml("modal-im-target-select", directOptions.length ? directOptions.map((d) => ({ value: d.val, label: escapeHtml(d.label) })) : [{ value: "", label: tHtml("未发现可用账号") }], ed.targetAccount ? `${ed.targetAccount.providerId}::${ed.targetAccount.uuid}` : "", saving);
 
         const wxHtml = `
           <div class="bridge-actions-row">
@@ -31026,19 +31366,13 @@ function renderImChannelsSettingsCard(
               </div>
               <div>
                 <label class="bridge-sub-label" for="modal-im-reply-mode-select">${tHtml("回复回推模式")}</label>
-                <select id="modal-im-reply-mode-select" class="modal-input" ${saving ? "disabled" : ""}>
-                  <option value="summary" ${ed.replyMode === "summary" ? "selected" : ""}>${tHtml("智能汇总（推荐）")}</option>
-                  <option value="all" ${ed.replyMode === "all" ? "selected" : ""}>${tHtml("全部成员回复")}</option>
-                </select>
+                ${glassSelectHtml("modal-im-reply-mode-select", [{ value: "summary", label: tHtml("智能汇总（推荐）") }, { value: "all", label: tHtml("全部成员回复") }], ed.replyMode, saving)}
               </div>
             </div>
             <div class="bridge-grid">
               <div>
                 <label class="bridge-sub-label" for="modal-im-target-kind-select">${tHtml("转发目标类型")}</label>
-                <select id="modal-im-target-kind-select" class="modal-input" ${saving ? "disabled" : ""}>
-                  <option value="group" ${ed.targetKind === "group" ? "selected" : ""}>${tHtml("群聊")}</option>
-                  <option value="direct" ${ed.targetKind === "direct" ? "selected" : ""}>${tHtml("单聊账号")}</option>
-                </select>
+                ${glassSelectHtml("modal-im-target-kind-select", [{ value: "group", label: tHtml("群聊") }, { value: "direct", label: tHtml("单聊账号") }], ed.targetKind, saving)}
               </div>
               <div>
                 <label class="bridge-sub-label" for="modal-im-target-select">${ed.targetKind === "group" ? tHtml("目标群聊") : tHtml("目标账号")}</label>

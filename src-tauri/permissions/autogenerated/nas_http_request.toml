@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-nas-http-request"
+description = "Enables the nas_http_request command without any pre-configured scope."
+commands.allow = ["nas_http_request"]
+
+[[permission]]
+identifier = "deny-nas-http-request"
+description = "Denies the nas_http_request command without any pre-configured scope."
+commands.deny = ["nas_http_request"]
